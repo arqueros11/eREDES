@@ -222,3 +222,25 @@ def test_bienex_driver_is_bundled():
     assert f.exists()
     info = analyze(f)
     assert info.pkg_type == "EXE" and info.os == "windows"
+
+
+def test_sync_concurrent_no_errors(lib):
+    """Dos sincronizaciones a la vez (inicio de la app + pantalla Drivers) no deben chocar."""
+    import threading
+
+    from app.drivers.library import DriverLibrary
+    d = lib.root / "BIENEX" / "POS-80"
+    d.mkdir(parents=True, exist_ok=True)
+    for i in range(5):
+        (d / f"drv{i}.ppd").write_text('*PPD-Adobe: "4.3"\n*NickName: "X"\n')
+    reps, errs = [], []
+
+    def run():
+        try:
+            reps.append(DriverLibrary(lib.root).sync())
+        except Exception as e:  # noqa: BLE001
+            errs.append(e)
+    ts = [threading.Thread(target=run) for _ in range(3)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert not errs and all(not r.errors for r in reps), (errs, [r.errors for r in reps])

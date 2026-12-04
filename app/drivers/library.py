@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import shutil
+import threading
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime
@@ -28,6 +29,9 @@ from app.database.db import Database, get_db, now
 from . import analyzers
 
 log = logging.getLogger("eredes.drivers")
+
+# Una sola sincronización a la vez (al abrir la app y la pantalla Drivers pueden pedirla juntas)
+_SYNC_LOCK = threading.RLock()
 
 GENERAL_MODEL = "_GENERAL"
 MAX_ZIP_TOTAL = 2 * 1024 ** 3      # 2 GB descomprimido
@@ -76,6 +80,10 @@ class DriverLibrary:
     # ------------------------------------------------------------ sincronización
     def sync(self, progress=None) -> SyncReport:
         """Lee DRIVERS/ y actualiza la BD. Solo re-analiza archivos nuevos o modificados."""
+        with _SYNC_LOCK:
+            return self._sync(progress)
+
+    def _sync(self, progress=None) -> SyncReport:
         rep = SyncReport(errors=[])
         db = self.db
         seen_mfr: set[int] = set()
