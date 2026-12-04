@@ -48,16 +48,16 @@ jobs:
           $ok = $false
           for ($i = 0; $i -lt 60; $i++) {
             Start-Sleep 5
-            $log = Get-Content "$f\eREDES\logs\eredes.log" -ErrorAction SilentlyContinue | Select-String "iniciado"
+            $log = Get-Content "$f\eREDES\logs\eredes.log" -ErrorAction SilentlyContinue | Select-String "eREDES \d+\.\d+\.\d+ iniciado"
             "t=$($i*5)s  procesos: $((Get-Process eREDES -ErrorAction SilentlyContinue | Measure-Object).Count)  arranques: $($log.Count)"
-            if (($log | Select-Object -Last 1) -match "1\.0\.(\d+) iniciado" -and $log.Count -ge 2) { $ok = $true; break }
+            if ($log.Count -ge 2) { $ok = $true; "Arrancó: " + ($log | Select-Object -Last 1); break }
           }
           "---- arranques registrados ----"
           Get-Content "$f\eREDES\logs\eredes.log" -ErrorAction SilentlyContinue | Select-String "iniciado|Actualiz|update|ERROR"
           "---- scripts de actualización ----"
           Get-ChildItem $env:TEMP -Directory -Filter "eredes_update_*" -ErrorAction SilentlyContinue | ForEach-Object {
             "== $($_.FullName)"; Get-ChildItem $_.FullName | Select-Object Name,Length | Format-Table | Out-String
-            Get-Content (Join-Path $_.FullName "actualizar.cmd") -ErrorAction SilentlyContinue
+            Get-Content (Join-Path $_.FullName "actualizar.ps1") -ErrorAction SilentlyContinue
             Get-Content (Join-Path $_.FullName "actualizar.log") -ErrorAction SilentlyContinue
             Get-Content (Join-Path $_.FullName "robocopy.log") -ErrorAction SilentlyContinue | Select-Object -Last 15
           }

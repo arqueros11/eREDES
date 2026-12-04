@@ -118,6 +118,6 @@ def test_windows_script_contents():
     from pathlib import Path
 
     from app.core import updater
-    s = updater.windows_script(Path(r"C:\t\nuevo\eREDES"), Path(r"C:\Program Files\eREDES á"), 1234)
-    assert "timeout" not in s and "ping -n" in s and '/XD "DRIVERS" "data" "logs" "reports"' in s
-    assert 'start "" "C:\\Program Files\\eREDES á' in s and "1234" in s and "\r\n" in s
+    s = updater.windows_script(Path(r"C:\t\nuevo\eREDES"), Path(r"C:\Program Files\eREDES O'Neil á"), 1234)
+    assert "Wait-Process -Id 1234" in s and "/XD 'DRIVERS', 'data', 'logs', 'reports'" in s
+    assert "'C:\\Program Files\\eREDES O''Neil á'" in s and "Start-Process" in s and "\r\n" in s

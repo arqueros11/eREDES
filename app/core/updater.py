@@ -188,53 +188,47 @@ def _extract(zip_path: Path) -> Path:
     return exes[0].parent
 
 
-def windows_script(new: Path, target: Path, pid: int) -> str:
-    """Script que espera a que eREDES se cierre, copia la versión nueva y la vuelve a abrir.
+def _ps(s: str | Path) -> str:
+    """Cadena literal de PowerShell (comillas simples)."""
+    return "'" + str(s).replace("'", "''") + "'"
 
-    Todo queda registrado en actualizar.log. No usa `timeout` (falla sin consola) sino `ping`, reintenta
-    la copia si un archivo sigue ocupado y SIEMPRE vuelve a abrir eREDES (aunque la copia falle).
+
+def windows_script(new: Path, target: Path, pid: int) -> str:
+    """Script de PowerShell que espera a que eREDES se cierre, copia la versión nueva y la vuelve a abrir.
+
+    Todo queda registrado en actualizar.log. Usa Wait-Process (no depende de la consola), reintenta la
+    copia si un archivo sigue ocupado y SIEMPRE vuelve a abrir eREDES, aunque la copia falle.
     """
-    excl = " ".join(f'"{d}"' for d in sorted(USER_DATA))
-    exe = target / "eREDES.exe"
+    excl = ", ".join(_ps(d) for d in sorted(USER_DATA))
     return "\r\n".join([
-        "@echo off",
-        "chcp 65001 >nul",
-        "setlocal",
-        'set "LOG=%~dp0actualizar.log"',
-        'echo %date% %time% inicio (esperando que se cierre eREDES, PID ' + str(pid) + ') >> "%LOG%"',
-        "set /a n=0",
-        ":wait",
-        f'tasklist /FI "PID eq {pid}" /NH 2>nul | find " {pid} " >nul',
-        "if errorlevel 1 goto closed",
-        "set /a n+=1",
-        "if %n% GEQ 120 goto closed",
-        "ping -n 2 127.0.0.1 >nul",
-        "goto wait",
-        ":closed",
-        'echo %time% eREDES cerrado >> "%LOG%"',
-        "ping -n 2 127.0.0.1 >nul",
-        "set /a tries=0",
-        ":copy",
-        f'robocopy "{new}" "{target}" /E /R:5 /W:2 /XD {excl} /NP /NFL /NDL /NJH /LOG+:"%~dp0robocopy.log" >nul',
-        "set rc=%errorlevel%",
-        'echo %time% robocopy codigo %rc% (menor que 8 = correcto) >> "%LOG%"',
-        "if %rc% LSS 8 goto run",
-        "set /a tries+=1",
-        "if %tries% GEQ 5 goto run",
-        "ping -n 4 127.0.0.1 >nul",
-        "goto copy",
-        ":run",
-        f'start "" "{exe}"',
-        'echo %time% eREDES abierto de nuevo >> "%LOG%"',
+        "$ErrorActionPreference = 'Continue'",
+        "$log = Join-Path $PSScriptRoot 'actualizar.log'",
+        "function L($m) { Add-Content -LiteralPath $log -Value ((Get-Date -Format 'HH:mm:ss') + ' ' + $m) -Encoding UTF8 }",
+        f"L 'inicio: esperando que se cierre eREDES (PID {pid})'",
+        f"try {{ Wait-Process -Id {pid} -Timeout 180 -ErrorAction Stop }} catch {{ }}",
+        "L 'eREDES cerrado'",
+        "Start-Sleep -Seconds 1",
+        f"$new = {_ps(new)}; $target = {_ps(target)}",
+        "$rlog = '/LOG+:' + (Join-Path $PSScriptRoot 'robocopy.log')",
+        "for ($i = 0; $i -lt 5; $i++) {",
+        f"  & robocopy $new $target /E /R:5 /W:2 /NP /NFL /NDL /NJH /XD {excl} $rlog | Out-Null",
+        "  $rc = $LASTEXITCODE",
+        "  L ('robocopy codigo ' + $rc + ' (menor que 8 = correcto)')",
+        "  if ($rc -lt 8) { break }",
+        "  Start-Sleep -Seconds 3",
+        "}",
+        "Start-Process -FilePath (Join-Path $target 'eREDES.exe') -WorkingDirectory $target",
+        "L 'eREDES abierto de nuevo'",
         "",
     ])
 
 
 def _launch_windows_script(workdir: Path, new: Path, target: Path, pid: int) -> None:
-    script = workdir / "actualizar.cmd"
-    script.write_text(windows_script(new, target, pid), encoding="utf-8")
-    cmd = ["cmd.exe", "/c", str(script)]
-    base = 0x00000008 | 0x00000200          # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    script = workdir / "actualizar.ps1"
+    script.write_text(windows_script(new, target, pid), encoding="utf-8-sig")   # BOM: acentos en PowerShell 5
+    cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+           "-WindowStyle", "Hidden", "-File", str(script)]
+    base = 0x08000000 | 0x00000200           # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
     breakaway = 0x01000000                   # CREATE_BREAKAWAY_FROM_JOB: sobrevive aunque cierren a eREDES
     try:
         proc = subprocess.Popen(cmd, creationflags=base | breakaway, close_fds=True, cwd=str(workdir))
