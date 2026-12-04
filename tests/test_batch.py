@@ -206,3 +206,28 @@ def test_self_test_rejects_non_raw_port(ctx):
     from app.printers import batch
     ok, msg = batch.self_test(ctx, "192.168.1.250", 515)
     assert not ok and "9100" in msg
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Integración Windows (spooler real)")
+def test_windows_port_reused_and_clean_name():
+    """Si Windows ya tiene un puerto para esa IP:puerto (con cualquier nombre) se reutiliza;
+    si no, el nuevo se llama igual que la IP (sin 'IP_' ni '_1')."""
+    from app.core.platform_info import is_admin
+    from app.core.shell import run_powershell
+    from app.platform.windows.printers import WindowsPrinterBackend
+
+    if not is_admin():
+        pytest.skip("Requiere administrador")
+    be = WindowsPrinterBackend()
+    try:
+        run_powershell("Add-PrinterPort -Name 'PUERTO VIEJO 192.0.2.77' -PrinterHostAddress '192.0.2.77' "
+                       "-PortNumber 9100")
+        r = be.ensure_tcp_port("192.0.2.77", 9100)
+        assert r.ok and r.data["port_name"] == "PUERTO VIEJO 192.0.2.77", r.message + r.detail
+        r2 = be.ensure_tcp_port("192.0.2.78", 9100)
+        assert r2.ok and r2.data["port_name"] == "192.0.2.78", r2.message + r2.detail
+        r3 = be.ensure_tcp_port("192.0.2.78", 9100)        # segunda vez: el mismo, sin duplicar
+        assert r3.data["port_name"] == "192.0.2.78" and "reutilizado" in r3.message
+    finally:
+        for n in ("PUERTO VIEJO 192.0.2.77", "192.0.2.78"):
+            run_powershell(f"Remove-PrinterPort -Name '{n}' -ErrorAction SilentlyContinue")

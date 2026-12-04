@@ -587,7 +587,7 @@ class Gauge(QWidget):
         self.max_value = max_value
         self.value: float | None = None
         self.color: str | None = None
-        self.setMinimumSize(170, 170)
+        self.setMinimumSize(96, 130)
 
     def set(self, v: float | None, color: str | None = None):
         self.value = v

@@ -75,6 +75,7 @@ def qss(p: Palette, check_img: str = "") -> str:
 * {{ outline: 0; }}
 QWidget {{ color: {p.text}; font-size: 15px; }}
 QMainWindow, QDialog, #PageRoot, QStackedWidget, QScrollArea, #ScrollContent {{ background: {p.bg}; }}
+#PageScroll, #PageScroll > QWidget > QWidget#PageRoot {{ background: {p.bg}; border: none; }}
 QToolTip {{ background: {p.surface2}; color: {p.text}; border: 1px solid {p.border}; padding: 6px; border-radius: 6px; }}
 
 /* ---------- Sidebar ---------- */

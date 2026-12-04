@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit, QPlainTextEdit,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QPlainTextEdit,
                                QSpinBox, QVBoxLayout)
 
 from app.core import config, paths
@@ -12,7 +12,7 @@ from app.database.db import get_db
 
 from ..bus import bus, notify
 from ..widgets import Card, button, confirm
-from .base import BasePage
+from .base import BasePage, form_layout
 
 
 class SettingsPage(BasePage):
@@ -27,7 +27,7 @@ class SettingsPage(BasePage):
         left.setSpacing(14)
 
         gen = Card("General", icon_name="mdi6.cog-outline")
-        f = QFormLayout()
+        f = form_layout()
         f.setVerticalSpacing(10)
         self.theme = QComboBox()
         self.theme.addItems(["Claro", "Oscuro"])
@@ -41,7 +41,7 @@ class SettingsPage(BasePage):
         left.addWidget(gen)
 
         net = Card("Red", icon_name="mdi6.lan")
-        f2 = QFormLayout()
+        f2 = form_layout()
         f2.setVerticalSpacing(10)
         self.ports = QLineEdit(", ".join(map(str, config.get("scan_ports"))))
         self.pports = QLineEdit(", ".join(map(str, config.get("printer_ports"))))
@@ -81,7 +81,7 @@ class SettingsPage(BasePage):
         right.addWidget(fs)
 
         upd = Card("Actualizaciones", icon_name="mdi6.download")
-        fu = QFormLayout()
+        fu = form_layout()
         fu.setVerticalSpacing(10)
         self.repo = QLineEdit(config.get("github_repo") or "")
         self.repo.setPlaceholderText("usuario/repositorio")

@@ -29,7 +29,8 @@ PRINTER_STATUS = {
 
 
 def port_name_for(ip: str, port: int) -> str:
-    return f"IP_{ip}" if port == 9100 else f"IP_{ip}_{port}"
+    """Nombre limpio para un puerto nuevo: la IP tal cual (como lo hace Windows), sin prefijos ni guiones."""
+    return ip if port == 9100 else f"{ip} puerto {port}"
 
 
 def _json_list(text: str) -> list[dict]:
@@ -139,24 +140,31 @@ class WindowsPrinterBackend(PrinterBackend):
 
     # ------------------------------------------------------------ puertos
     def ensure_tcp_port(self, ip: str, port: int) -> OpResult:
-        name = port_name_for(ip, port)
+        """Puerto TCP/IP estándar para ip:port. Si Windows ya tiene uno con esa IP y ese puerto
+        (con cualquier nombre) se reutiliza: así no se crean duplicados tipo «192.168.1.240_1»."""
+        base = port_name_for(ip, port)
         script = (
-            f"$n={ps_quote(name)};$p=Get-PrinterPort -Name $n -ErrorAction SilentlyContinue;"
-            f"if($p){{ if($p.PrinterHostAddress -ne {ps_quote(ip)} -or $p.PortNumber -ne {int(port)})"
-            "{ throw \"El puerto $n existe con otra configuración\" } ; 'EXISTE' }"
-            f"else {{ Add-PrinterPort -Name $n -PrinterHostAddress {ps_quote(ip)} -PortNumber {int(port)};"
-            "if(Get-PrinterPort -Name $n -ErrorAction SilentlyContinue){'CREADO'}else{throw 'No se creó'} }"
+            f"$ip={ps_quote(ip)};$pn={int(port)};$base={ps_quote(base)};"
+            "$p=Get-PrinterPort | Where-Object { $_.PrinterHostAddress -eq $ip -and [int]$_.PortNumber -eq $pn }"
+            " | Sort-Object { if($_.Name -eq $base){0}else{1} } | Select-Object -First 1;"
+            "if($p){ 'EXISTE|' + $p.Name } else {"
+            " $n=$base; $i=2; while(Get-PrinterPort -Name $n -ErrorAction SilentlyContinue){ $n=\"$base ($i)\"; $i++ };"
+            " Add-PrinterPort -Name $n -PrinterHostAddress $ip -PortNumber $pn;"
+            " if(Get-PrinterPort -Name $n -ErrorAction SilentlyContinue){ 'CREADO|' + $n } else { throw 'No se creó' } }"
         )
         r = run_powershell(script)
-        if not r.ok:
+        last = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
+        if not r.ok or "|" not in last:
             return OpResult(False, "No se pudo crear el puerto TCP/IP.", r.short_error())
-        state = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
-        return OpResult(True, f"Puerto {name} {'ya existía' if state == 'EXISTE' else 'creado'}.",
+        state, name = last.split("|", 1)
+        return OpResult(True, f"Puerto {name} {'ya existía (reutilizado)' if state == 'EXISTE' else 'creado'}.",
                         data={"port_name": name})
 
     def _remove_port_if_unused(self, port_name: str) -> None:
+        """Borra un puerto TCP/IP que ya no usa ninguna impresora (nunca toca USB, WSD ni otros)."""
         run_powershell(
-            f"$n={ps_quote(port_name)};if(-not (Get-Printer | Where-Object {{$_.PortName -eq $n}}))"
+            f"$n={ps_quote(port_name)};$p=Get-PrinterPort -Name $n -ErrorAction SilentlyContinue;"
+            "if($p -and $p.PrinterHostAddress -and -not (Get-Printer | Where-Object {$_.PortName -eq $n}))"
             "{Remove-PrinterPort -Name $n -ErrorAction SilentlyContinue}")
 
     # ------------------------------------------------------------ alta/baja
@@ -194,7 +202,7 @@ class WindowsPrinterBackend(PrinterBackend):
             return OpResult(False, f"No se pudo eliminar {name}.", r.short_error())
         if self.get_printer(name):
             return OpResult(False, f"{name} sigue presente en Windows.")
-        if p.port_name.startswith("IP_"):
+        if p.port_name:
             self._remove_port_if_unused(p.port_name)
         return OpResult(True, f"Impresora {name} eliminada de Windows.")
 
@@ -213,7 +221,7 @@ class WindowsPrinterBackend(PrinterBackend):
         p2 = self.get_printer(name)
         if not p2 or p2.port_name != pr.data["port_name"]:
             return OpResult(False, "El cambio de puerto no se reflejó en Windows.")
-        if p.port_name != p2.port_name and p.port_name.startswith("IP_"):
+        if p.port_name != p2.port_name and p.port_name:
             self._remove_port_if_unused(p.port_name)
         return OpResult(True, f"{name} ahora usa {pr.data['port_name']} ({ip}:{port}).")
 

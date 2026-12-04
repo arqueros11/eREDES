@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QComboBox, QFormLayout, QHBoxLayout, QLineEdit, QPlainTextEdit, QTabWidget
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLineEdit, QPlainTextEdit, QTabWidget
 
 from app.core import config
 from app.database.db import get_db
@@ -13,7 +13,7 @@ from app.database.db import get_db
 from .. import theme
 from ..bus import notify
 from ..widgets import Card, TaskPanel, button, fill_table, filter_table, make_table, selected_data
-from .base import BasePage
+from .base import BasePage, form_layout
 
 
 class ReportsPage(BasePage):
@@ -25,7 +25,7 @@ class ReportsPage(BasePage):
         top = QHBoxLayout()
         top.setSpacing(14)
         gen = Card("Nuevo informe", icon_name="mdi6.file-pdf-box")
-        f = QFormLayout()
+        f = form_layout()
         f.setVerticalSpacing(10)
         self.client = QLineEdit()
         self.client.setPlaceholderText("Restaurante / cliente")

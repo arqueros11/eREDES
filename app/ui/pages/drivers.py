@@ -6,7 +6,7 @@ import json
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLineEdit,
-                               QListWidget, QListWidgetItem, QMenu)
+                               QListWidget, QListWidgetItem, QMenu, QVBoxLayout, QWidget)
 
 from app.core import paths
 from app.core.validation import ValidationError
@@ -62,8 +62,9 @@ class DriversPage(BasePage):
         mb.addWidget(button("", "", "mdi6.pencil-outline", self.edit_mfr, "Editar fabricante"))
         mb.addWidget(button("", "", "mdi6.delete-outline", self.del_mfr, "Eliminar fabricante"))
         mc.add(mb)
-        mc.setMaximumWidth(270)
-        cols.addWidget(mc, 2)
+        left = QVBoxLayout()          # fabricantes arriba, modelos abajo: deja más ancho a los paquetes
+        left.setSpacing(14)
+        left.addWidget(mc, 1)
         # modelos
         oc = Card("Modelos", icon_name="mdi6.chip")
         self.models = QListWidget()
@@ -75,8 +76,13 @@ class DriversPage(BasePage):
         ob.addWidget(button("", "", "mdi6.pencil-outline", self.edit_model, "Renombrar modelo"))
         ob.addWidget(button("", "", "mdi6.delete-outline", self.del_model, "Eliminar modelo"))
         oc.add(ob)
-        oc.setMaximumWidth(270)
-        cols.addWidget(oc, 2)
+        left.addWidget(oc, 1)
+        holder = QWidget()
+        holder.setLayout(left)
+        holder.setMinimumWidth(200)
+        holder.setMaximumWidth(290)
+        left.setContentsMargins(0, 0, 0, 0)
+        cols.addWidget(holder, 2)
         # paquetes
         pc = Card("Paquetes", icon_name="mdi6.package-variant-closed")
         self.pk = make_table(["Archivo", "Tipo", "Sistema", "Arquitectura", "Versión", "Firma", "Instalado",
@@ -93,8 +99,8 @@ class DriversPage(BasePage):
         imp.setMenu(im)
         pb.addWidget(imp)
         pb.addWidget(button("Instalar", "", "mdi6.play", self.install))
-        pb.addWidget(button("Detalles", "", "mdi6.eye-outline", self.details))
-        more = button("Más", "", "mdi6.cog-outline")
+        pb.addWidget(button("", "", "mdi6.eye-outline", self.details, "Detalles"))
+        more = button("", "", "mdi6.cog-outline", None, "Más opciones")
         mm = QMenu(more)
         mm.addAction("Editar metadatos (SO, arquitectura, versión)", self.edit_meta)
         mm.addAction("Actualizar a nueva versión…", self.update_pkg)
@@ -102,7 +108,7 @@ class DriversPage(BasePage):
         more.setMenu(mm)
         pb.addWidget(more)
         pb.addStretch(1)
-        pb.addWidget(button("Eliminar", "Danger", "mdi6.delete-outline", self.del_pkg))
+        pb.addWidget(button("", "Danger", "mdi6.delete-outline", self.del_pkg, "Eliminar paquete"))
         pc.add(pb)
         cols.addWidget(pc, 6)
         self.root.addLayout(cols, 1)

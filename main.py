@@ -83,7 +83,27 @@ def main() -> int:
              on_error=lambda m: log.warning("Acceso directo: %s", m))
     if args.page != "printers":
         w.navigate(args.page)
-    if args.screenshot:
+    if args.screenshot and __import__("os").environ.get("EREDES_SNAP_ALL"):
+        # (pruebas) captura de todas las pantallas en grande (maximizada) y en el tamaño mínimo
+        from app.ui.main_window import PAGES
+        keys = [k for _s, items in PAGES for k, _t, _m in items]
+        base = args.screenshot.rsplit(".", 1)[0]
+        jobs = [(k, "max") for k in keys] + [(k, "min") for k in keys]
+
+        def snap_all(i=0):
+            if i >= len(jobs):
+                app.quit()
+                return
+            key, size = jobs[i]
+            if size == "max":
+                w.showMaximized()
+            else:
+                w.showNormal()
+                w.resize(w.minimumSize())
+            w.navigate(key)
+            QTimer.singleShot(1500, lambda: (w.grab().save(f"{base}_{size}_{key}.png"), snap_all(i + 1)))
+        QTimer.singleShot(int(__import__("os").environ.get("EREDES_SNAP_DELAY", "6000")), snap_all)
+    elif args.screenshot:
         def snap():
             w.grab().save(args.screenshot)
             app.quit()
