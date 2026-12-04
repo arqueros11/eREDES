@@ -1,0 +1,59 @@
+# Prueba real de la actualización automática en Windows:
+# instala una versión anterior, la abre (sin tocar nada) y comprueba que se actualiza sola a la última.
+name: update-windows
+on:
+  workflow_dispatch:
+    inputs:
+      from_version:
+        description: "versión de partida (etiqueta), p. ej. ERMA.V1.0.6"
+        default: ERMA.V1.0.6
+      folder:
+        description: "carpeta de instalación (probar también rutas con espacios o acentos)"
+        default: 'C:\eREDES'
+jobs:
+  update:
+    runs-on: windows-latest
+    steps:
+      - name: Instalar la versión anterior
+        shell: pwsh
+        run: |
+          $f = "${{ inputs.folder }}"
+          Invoke-WebRequest "https://github.com/${{ github.repository }}/releases/download/${{ inputs.from_version }}/eREDES-Windows.zip" -OutFile old.zip
+          New-Item -ItemType Directory -Force $f | Out-Null
+          Expand-Archive old.zip $f -Force
+          New-Item -ItemType Directory -Force "$f\eREDES\DRIVERS\MIS_DRIVERS" | Out-Null
+          Set-Content "$f\eREDES\DRIVERS\MIS_DRIVERS\mio.txt" "del tecnico"
+          Get-ChildItem "$f\eREDES" | Select-Object Name | Format-Table | Out-String
+      - name: Abrir y esperar a que se actualice sola
+        shell: pwsh
+        run: |
+          $f = "${{ inputs.folder }}"
+          $exe = "$f\eREDES\eREDES.exe"
+          Start-Process $exe
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep 5
+            $log = Get-Content "$f\eREDES\logs\eredes.log" -ErrorAction SilentlyContinue | Select-String "iniciado"
+            "t=$($i*5)s  procesos: $((Get-Process eREDES -ErrorAction SilentlyContinue | Measure-Object).Count)  arranques: $($log.Count)"
+            if (($log | Select-Object -Last 1) -match "1\.0\.(\d+) iniciado" -and $log.Count -ge 2) { $ok = $true; break }
+          }
+          "---- arranques registrados ----"
+          Get-Content "$f\eREDES\logs\eredes.log" -ErrorAction SilentlyContinue | Select-String "iniciado|Actualiz|update|ERROR"
+          "---- scripts de actualización ----"
+          Get-ChildItem $env:TEMP -Directory -Filter "eredes_update_*" -ErrorAction SilentlyContinue | ForEach-Object {
+            "== $($_.FullName)"; Get-ChildItem $_.FullName | Select-Object Name,Length | Format-Table | Out-String
+            Get-Content (Join-Path $_.FullName "actualizar.cmd") -ErrorAction SilentlyContinue
+            Get-Content (Join-Path $_.FullName "actualizar.log") -ErrorAction SilentlyContinue
+          }
+          "---- versión instalada (exe) ----"
+          (Get-Item $exe).VersionInfo | Format-List FileVersion,ProductVersion | Out-String
+          "---- datos del técnico conservados ----"
+          Get-Content "$f\eREDES\DRIVERS\MIS_DRIVERS\mio.txt"
+          Get-Process eREDES -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not $ok) { "NO SE ACTUALIZÓ"; exit 1 } else { "ACTUALIZADA OK" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-windows
+          path: |
+            ${{ inputs.folder }}\eREDES\logs\
