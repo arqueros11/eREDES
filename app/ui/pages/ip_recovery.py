@@ -152,12 +152,36 @@ class IpRecoveryPage(BasePage):
         r.addWidget(_big(button("Verificar", "", "mdi6.lan-connect", self.verify), 48))
         r.addWidget(_big(button("Crear impresora con la nueva IP", "", "mdi6.printer-pos", self._create), 48))
         r.addStretch(1)
+        self.tool_btn = _big(button("Herramienta del fabricante", "", "mdi6.tools", self._tools_menu,
+                                    "Programas del fabricante para cambiar la IP (por ejemplo, BIENEX POS-80)"), 48)
+        r.addWidget(self.tool_btn)
         c.add(r)
         self.banner = Banner("", "info")
         c.add(self.banner)
         v.addWidget(c)
         v.addStretch(1)
         return w
+
+    def _tools_menu(self):
+        from PySide6.QtWidgets import QMenu
+
+        from app.drivers.library import DriverLibrary
+        tools = DriverLibrary().tools()
+        if not tools:
+            notify("info", "No hay herramientas en la biblioteca",
+                   "Agréguelas en Drivers (por ejemplo, LAN Port Setting Tool de BIENEX)")
+            return
+        m = QMenu(self)
+        for t in tools:
+            m.addAction(f"{t['manufacturer']} · {t['model']} · {t['filename']}",
+                        lambda pid=t["id"]: self._open_tool(pid))
+        m.exec(self.tool_btn.mapToGlobal(self.tool_btn.rect().bottomLeft()))
+
+    def _open_tool(self, pid):
+        from app.drivers.installers import open_tool
+        from app.drivers.library import DriverLibrary
+        r = open_tool(DriverLibrary(), pid)
+        notify("ok" if r.ok else "warning", r.message, r.detail)
 
     def _style_steps(self):
         p = theme.current()

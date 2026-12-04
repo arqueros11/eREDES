@@ -1,4 +1,5 @@
 import json
+import sys
 import zipfile
 
 import pytest
@@ -244,3 +245,56 @@ def test_sync_concurrent_no_errors(lib):
     [t.start() for t in ts]
     [t.join() for t in ts]
     assert not errs and all(not r.errors for r in reps), (errs, [r.errors for r in reps])
+
+
+def test_manufacturer_tool_is_not_a_driver(lib, monkeypatch):
+    """Un programa del fabricante marcado como herramienta se lista aparte y se abre (no se instala)."""
+    import json
+    import shutil
+
+    from app.core import paths
+    from app.drivers import installers
+    src = paths.bundled_drivers_dir() / "BIENEX" / "POS-80"
+    d = lib.root / "BIENEX" / "POS-80"
+    d.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src / "LAN Port Setting Tool.exe", d)
+    shutil.copy2(src / ".LAN Port Setting Tool.exe.eredes.json", d)
+    shutil.copy2(src / "POS-80-Series.exe", d)
+    lib.sync()
+    tools = lib.tools()
+    assert [t["filename"] for t in tools] == ["LAN Port Setting Tool.exe"]
+    moid = tools[0]["model_id"]
+    assert [p["filename"] for p, _ok, _w in lib.compatible_packages(moid)] == ["POS-80-Series.exe"]
+    assert "cambiar la IP" in tools[0]["requirements"]
+    # en macOS no se abre (es un programa de Windows) y nunca se ejecuta un archivo alterado
+    launched = []
+    monkeypatch.setattr("subprocess.Popen", lambda *a, **k: launched.append(a))
+    monkeypatch.setattr(installers, "os_key", lambda: "windows")
+    monkeypatch.setattr(installers, "arch_key", lambda: "x64")
+    assert installers.open_tool(lib, tools[0]["id"]).ok and launched
+    (d / "LAN Port Setting Tool.exe").write_bytes(b"MZ alterado")
+    assert not installers.open_tool(lib, tools[0]["id"]).ok and len(launched) == 1
+    assert json.loads((d / ".LAN Port Setting Tool.exe.eredes.json").read_text())["tool"] is True
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Abre el programa real (Windows)")
+def test_lan_tool_really_opens_on_windows(lib):
+    import shutil
+    import subprocess
+    import time
+
+    from app.core import paths
+    from app.drivers import installers
+    src = paths.bundled_drivers_dir() / "BIENEX" / "POS-80"
+    d = lib.root / "BIENEX" / "POS-80"
+    d.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src / "LAN Port Setting Tool.exe", d)
+    shutil.copy2(src / ".LAN Port Setting Tool.exe.eredes.json", d)
+    lib.sync()
+    r = installers.open_tool(lib, lib.tools()[0]["id"])
+    assert r.ok, r.message + r.detail
+    time.sleep(4)
+    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq LAN Port Setting Tool.exe"],
+                         capture_output=True, text=True).stdout
+    subprocess.run(["taskkill", "/F", "/IM", "LAN Port Setting Tool.exe"], capture_output=True)
+    assert "LAN Port Setting Tool.exe" in out, out

@@ -131,3 +131,28 @@ def driver_ref_for_package(lib: DriverLibrary, pkg_id: int, driver_name: str | N
         kind = "ppd_file" if driver_name.startswith("/") else "model"
         return DriverRef(kind, driver_name, label=Path(driver_name).name, package_id=pkg_id)
     return None
+
+
+def open_tool(lib: DriverLibrary, pkg_id: int) -> OpResult:
+    """Abre una herramienta del fabricante (por ejemplo, la que cambia la IP de la ticketera)."""
+    import subprocess
+    row = lib.package(pkg_id)
+    if not row or row["pkg_type"] != "TOOL":
+        return OpResult(False, "No es una herramienta.")
+    f = lib.abs(row["rel_path"])
+    target = f"{row['manufacturer']}/{row['model']}/{row['filename']}"
+    if not f.exists():
+        return OpResult(False, "El archivo ya no está en la carpeta DRIVERS.", str(f))
+    if analyzers.sha256_file(f) != row["sha256"]:
+        return OpResult(False, "El archivo fue modificado (SHA-256 distinto). Sincronice la biblioteca.", str(f))
+    ok, why = analyzers.is_compatible(row["os"], row["arch"], os_key(), arch_key())
+    if not ok:
+        return OpResult(False, f"{row['filename']} es un programa de Windows.", why)
+    try:
+        subprocess.Popen([str(f)], cwd=str(f.parent), close_fds=True,
+                         creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+    except OSError as e:
+        get_db().log_operation("drivers", "Abrir herramienta", target, "ERROR", str(e))
+        return OpResult(False, f"No se pudo abrir {row['filename']}.", str(e))
+    get_db().log_operation("drivers", "Abrir herramienta", target, "OK", "")
+    return OpResult(True, f"{row['filename']} abierto.")

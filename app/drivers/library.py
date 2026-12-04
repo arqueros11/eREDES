@@ -218,8 +218,12 @@ class DriverLibrary:
         arch = meta.get("arch", info.arch)
         version = meta.get("version", info.version)
         names = meta.get("driver_names", info.driver_names)
-        reqs = "; ".join(info.requirements + info.notes)
-        values = (model_id, relp, f.name, info.pkg_type, os_, arch, version, info.provider,
+        # "tool": programa del fabricante (p. ej. para cambiar la IP); se abre, no se instala
+        pkg_type = "TOOL" if meta.get("tool") else info.pkg_type
+        notes = ([meta["description"]] if meta.get("description") else []) + (
+            [] if pkg_type == "TOOL" else info.requirements + info.notes)
+        reqs = "; ".join(notes)
+        values = (model_id, relp, f.name, pkg_type, os_, arch, version, info.provider,
                   json.dumps(names, ensure_ascii=False), digest, size, info.signature_status,
                   info.signature_detail, reqs, now())
         if existing:
@@ -306,9 +310,18 @@ class DriverLibrary:
         """Paquetes del modelo con la evaluación de compatibilidad con este equipo."""
         out = []
         for p in self.packages(model_id):
+            if p["pkg_type"] == "TOOL":
+                continue   # las herramientas no son controladores
             ok, why = analyzers.is_compatible(p["os"], p["arch"], os_key(), arch_key())
             out.append((p, ok, why))
         return out
+
+    def tools(self):
+        """Herramientas del fabricante (programas para configurar la impresora)."""
+        return self.db.query(
+            "SELECT p.*, mo.name AS model, m.name AS manufacturer FROM driver_packages p"
+            " JOIN models mo ON mo.id=p.model_id JOIN manufacturers m ON m.id=mo.manufacturer_id"
+            " WHERE p.pkg_type='TOOL' ORDER BY m.name, mo.name, p.filename")
 
     def duplicates(self) -> list[list]:
         groups = []

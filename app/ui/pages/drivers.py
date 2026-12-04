@@ -98,7 +98,10 @@ class DriversPage(BasePage):
         im.addAction("Carpeta completa", self.import_folder)
         imp.setMenu(im)
         pb.addWidget(imp)
-        pb.addWidget(button("Instalar", "", "mdi6.play", self.install))
+        self.install_btn = button("Instalar", "", "mdi6.play", self.install)
+        self.install_btn.setMinimumWidth(self.install_btn.sizeHint().width())
+        pb.addWidget(self.install_btn)
+        self.pk.itemSelectionChanged.connect(self._pkg_selected)
         pb.addWidget(button("", "", "mdi6.eye-outline", self.details, "Detalles"))
         more = button("", "", "mdi6.cog-outline", None, "Más opciones")
         mm = QMenu(more)
@@ -179,7 +182,8 @@ class DriversPage(BasePage):
         if rows is None:
             rows = _lib().packages(moid) if moid else []
         pal = theme.current()
-        data = [[r["filename"], r["pkg_type"], r["os"], r["arch"], r["version"],
+        data = [[r["filename"], "Herramienta" if r["pkg_type"] == "TOOL" else r["pkg_type"], r["os"], r["arch"],
+                 r["version"],
                  SIG_LABEL.get(r["signature_status"], r["signature_status"]), "Sí" if r["installed"] else "",
                  ", ".join(json.loads(r["driver_names"] or "[]"))[:120]] for r in rows]
         fill_table(self.pk, data, data=[r["id"] for r in rows], colors={
@@ -332,12 +336,32 @@ class DriversPage(BasePage):
         info_dialog(self, r["filename"], "Listo para instalar" if pc.ok else "No instalable en este equipo", txt,
                     "ok" if pc.ok else "error")
 
+    def _pkg_selected(self):
+        pid = selected_data(self.pk)
+        row = _lib().package(pid) if pid is not None else None
+        tool = bool(row and row["pkg_type"] == "TOOL")
+        self.install_btn.setText("Abrir" if tool else "Instalar")
+        self.install_btn.setToolTip("Abrir la herramienta del fabricante" if tool else "Instalar el driver")
+
+    def open_tool(self, pid):
+        from app.drivers.installers import open_tool
+
+        def done(r):
+            if r.ok:
+                notify("ok", r.message)
+            else:
+                info_dialog(self, "Herramienta", r.message, r.detail, "warning")
+        self.task.run(lambda _c: open_tool(_lib(), pid), on_result=done, cancellable=False)
+
     def install(self, confirmed=False):
         pid = self._pid()
         if pid is None:
             return
         from app.drivers.installers import install_package
         lib = _lib()
+        if lib.package(pid)["pkg_type"] == "TOOL":
+            self.open_tool(pid)
+            return
         names = json.loads(lib.package(pid)["driver_names"] or "[]")
         chosen = None
         if len(names) > 1:
