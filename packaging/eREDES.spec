@@ -62,8 +62,8 @@ if IS_MAC:
         info_plist={
             "CFBundleName": "eREDES",
             "CFBundleDisplayName": "eREDES",
-            "CFBundleShortVersionString": "1.0.6",
-            "CFBundleVersion": "1.0.6",
+            "CFBundleShortVersionString": "1.0.7",
+            "CFBundleVersion": "1.0.7",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "11.0",
             "NSLocalNetworkUsageDescription": "eREDES escanea la red local para encontrar y configurar impresoras.",
