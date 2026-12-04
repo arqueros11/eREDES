@@ -267,8 +267,11 @@ def _render(t: QTableWidget, autosize: bool | None = None) -> None:
             t.setItem(r, c, it)
     # ajustar columnas solo la primera vez que hay datos (o si se pide): evita tirones al refrescar
     if autosize or (autosize is None and rows and not t.property("_sized")):
-        t.resizeColumnsToContents()
+        h = t.horizontalHeader()
         for c in range(t.columnCount()):
+            if h.sectionResizeMode(c) == QHeaderView.Stretch:
+                continue   # la columna elástica ocupa el resto: no se toca (si no, deja de estirarse)
+            t.resizeColumnToContents(c)
             if t.columnWidth(c) > 380:
                 t.setColumnWidth(c, 380)
         t.setProperty("_sized", True)
