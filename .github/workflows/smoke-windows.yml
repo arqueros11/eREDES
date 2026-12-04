@@ -72,6 +72,12 @@ jobs:
             $l = Join-Path $d 'eREDES.lnk'
             if (Test-Path $l) { $s=(New-Object -ComObject WScript.Shell).CreateShortcut($l); "ACCESO DIRECTO OK: $l -> $($s.TargetPath)" }
           }
+          "---- drivers incluidos ----"
+          Get-ChildItem C:\eREDES\eREDES\DRIVERS -Recurse -File | ForEach-Object { "DRIVER COPIADO: " + $_.FullName.Replace('C:\eREDES\eREDES\DRIVERS\','') + " (" + $_.Length + " bytes)" }
+          Get-ChildItem C:\eREDES\eREDES\DRIVERS -Recurse -Include *.exe,*.msi | ForEach-Object {
+            $sig = Get-AuthenticodeSignature $_.FullName
+            "FIRMA $($_.Name): $($sig.Status) $($sig.SignerCertificate.Subject)"
+          }
           "---- archivos ----"
           Get-ChildItem C:\eREDES\eREDES | Select-Object Name,Length | Format-Table -AutoSize | Out-String
           "---- logs ----"

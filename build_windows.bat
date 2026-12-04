@@ -5,8 +5,7 @@ if not exist .venv python -m venv .venv
 .venv\Scripts\pip install -q -r requirements.txt || goto :error
 .venv\Scripts\python packaging\make_icons.py || goto :error
 .venv\Scripts\pyinstaller --noconfirm --clean --distpath dist --workpath build packaging\eREDES.spec || goto :error
-REM Carpeta DRIVERS junto al ejecutable (biblioteca local del tecnico)
-xcopy /E /I /Y DRIVERS dist\eREDES\DRIVERS >nul
+REM Los drivers van dentro de la app y se copian a DRIVERS al abrirla (tambien en cada actualizacion)
 copy /Y LEEME-WINDOWS.txt dist\eREDES\LEEME.txt >nul
 powershell -NoProfile -Command "Compress-Archive -Force -Path dist\eREDES -DestinationPath dist\eREDES-Windows.zip"
 REM Acceso directo en el escritorio (solo al compilar en el PC del tecnico, no en GitHub)

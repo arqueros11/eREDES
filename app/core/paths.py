@@ -52,6 +52,13 @@ def home_dir() -> Path:
     return p
 
 
+def bundled_drivers_dir() -> Path:
+    """Drivers incluidos en la app (solo lectura). En desarrollo es la carpeta DRIVERS del proyecto."""
+    if is_frozen() and hasattr(sys, "_MEIPASS"):
+        return resource_dir() / "drivers_base"
+    return Path(__file__).resolve().parent.parent.parent / "DRIVERS"
+
+
 def drivers_dir() -> Path:
     d = home_dir() / "DRIVERS"
     d.mkdir(parents=True, exist_ok=True)

@@ -15,7 +15,9 @@ assert any(m.startswith("app.ui.pages.") for m in hidden), "No se encontraron la
 a = Analysis(
     [str(ROOT / "main.py")],
     pathex=[str(ROOT)],
-    datas=[(str(ROOT / "app" / "resources"), "app/resources")],
+    datas=[(str(ROOT / "app" / "resources"), "app/resources"),
+           # drivers incluidos: se copian a la carpeta DRIVERS del técnico al abrir (y llegan con cada actualización)
+           (str(ROOT / "DRIVERS"), "app/resources/drivers_base")],
     hiddenimports=hidden,
     excludes=["tkinter", "pytest", "requests", "charset_normalizer", "numpy",
               # módulos de Qt que eREDES no usa (reduce ~30 MB)

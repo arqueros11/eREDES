@@ -114,6 +114,8 @@ class DriversPage(BasePage):
         self.root.addLayout(cols, 1)
         self.task = TaskPanel()
         self.root.addWidget(self.task)
+        # drivers que llegan con una actualización (se copian al abrir la app)
+        bus.data_changed.connect(lambda area: area == "drivers" and self._shown_once and self.load_mfrs())
 
     def first_show(self):
         self.sync()

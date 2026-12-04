@@ -185,3 +185,40 @@ def test_metadata_override(lib):
     lib.db.execute("UPDATE driver_packages SET sha256='x', updated_at='2000' WHERE id=?", (pid,))
     lib.sync()
     assert lib.package(pid)["version"] == "1.2"
+
+
+def test_seed_bundled_drivers(tmp_path):
+    """Los drivers incluidos se copian una sola vez y nunca pisan ni resucitan archivos del técnico."""
+    from app.database.db import Database, set_db
+    from app.drivers.seed import seed_bundled_drivers
+
+    set_db(Database(tmp_path / "s.db"))
+    src, dst = tmp_path / "base", tmp_path / "DRIVERS"
+    (src / "BIENEX" / "POS-80").mkdir(parents=True)
+    (src / "BIENEX" / "POS-80" / "POS-80-Series.exe").write_bytes(b"MZ nuevo")
+    (src / "EPSON" / "TM-T20").mkdir(parents=True)
+    (src / "EPSON" / "TM-T20" / "driver.inf").write_text("x")
+    (dst / "EPSON" / "TM-T20").mkdir(parents=True)
+    (dst / "EPSON" / "TM-T20" / "driver.inf").write_text("del tecnico")
+
+    copied = seed_bundled_drivers(src, dst)
+    assert copied == ["BIENEX/POS-80/POS-80-Series.exe"]
+    assert (dst / "BIENEX" / "POS-80" / "POS-80-Series.exe").read_bytes() == b"MZ nuevo"
+    assert (dst / "EPSON" / "TM-T20" / "driver.inf").read_text() == "del tecnico"   # no se pisa
+    # el técnico lo borra: no vuelve a aparecer
+    (dst / "BIENEX" / "POS-80" / "POS-80-Series.exe").unlink()
+    assert seed_bundled_drivers(src, dst) == []
+    assert not (dst / "BIENEX" / "POS-80" / "POS-80-Series.exe").exists()
+    # un driver nuevo en una actualización sí llega
+    (src / "XPRINTER").mkdir()
+    (src / "XPRINTER" / "xp80.inf").write_text("y")
+    assert seed_bundled_drivers(src, dst) == ["XPRINTER/xp80.inf"]
+
+
+def test_bienex_driver_is_bundled():
+    from app.core import paths
+    from app.drivers.analyzers import analyze
+    f = paths.bundled_drivers_dir() / "BIENEX" / "POS-80" / "POS-80-Series.exe"
+    assert f.exists()
+    info = analyze(f)
+    assert info.pkg_type == "EXE" and info.os == "windows"

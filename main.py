@@ -76,7 +76,19 @@ def main() -> int:
     w = MainWindow()
     w.show()
     from app.core.tasks import run_task
-    run_task(lambda _c: DriverLibrary().sync(),  # la ventana aparece al instante; la biblioteca se lee aparte
+    def _drivers(_c):
+        from app.drivers.seed import seed_bundled_drivers
+        copied = seed_bundled_drivers()    # drivers incluidos en la app → DRIVERS (nunca pisa nada)
+        DriverLibrary().sync()
+        return copied
+
+    def _drivers_ready(copied):
+        from app.ui.bus import bus, notify
+        bus.data_changed.emit("drivers")
+        if copied:
+            notify("ok", f"{len(copied)} driver(s) nuevo(s) en la biblioteca",
+                   ", ".join(c.rsplit("/", 1)[-1] for c in copied[:4]))
+    run_task(_drivers, on_result=_drivers_ready,  # la ventana aparece al instante; la biblioteca se lee aparte
              on_error=lambda m: log.error("No se pudo sincronizar la biblioteca de drivers: %s", m))
     from app.core.shortcut import ensure_desktop_shortcut
     run_task(lambda _c: ensure_desktop_shortcut(),   # icono "eREDES" en el Escritorio de Windows
