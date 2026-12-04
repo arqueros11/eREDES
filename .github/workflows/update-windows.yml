@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       from_version:
-        description: "versión de partida (etiqueta), p. ej. ERMA.V1.0.6"
+        description: "versión de partida (etiqueta, p. ej. ERMA.V1.0.6) o 'build' = este código marcado como 1.0.0"
         default: ERMA.V1.0.6
       folder:
         description: "carpeta de instalación (probar también rutas con espacios o acentos)"
@@ -14,11 +14,26 @@ jobs:
   update:
     runs-on: windows-latest
     steps:
+      - uses: actions/checkout@v4
+        if: ${{ inputs.from_version == 'build' }}
+      - uses: actions/setup-python@v5
+        if: ${{ inputs.from_version == 'build' }}
+        with: { python-version: "3.12" }
+      - name: Compilar este código como versión 1.0.0 (para que haya algo que actualizar)
+        if: ${{ inputs.from_version == 'build' }}
+        shell: pwsh
+        run: |
+          (Get-Content app\core\paths.py) -replace 'APP_VERSION = "[0-9.]+"', 'APP_VERSION = "1.0.0"' | Set-Content app\core\paths.py
+          pip install -r requirements.txt
+          cmd /c build_windows.bat
+          Copy-Item dist\eREDES-Windows.zip old.zip
       - name: Instalar la versión anterior
         shell: pwsh
         run: |
           $f = "${{ inputs.folder }}"
-          Invoke-WebRequest "https://github.com/${{ github.repository }}/releases/download/${{ inputs.from_version }}/eREDES-Windows.zip" -OutFile old.zip
+          if ("${{ inputs.from_version }}" -ne "build") {
+            Invoke-WebRequest "https://github.com/${{ github.repository }}/releases/download/${{ inputs.from_version }}/eREDES-Windows.zip" -OutFile old.zip
+          }
           New-Item -ItemType Directory -Force $f | Out-Null
           Expand-Archive old.zip $f -Force
           New-Item -ItemType Directory -Force "$f\eREDES\DRIVERS\MIS_DRIVERS" | Out-Null
@@ -44,6 +59,7 @@ jobs:
             "== $($_.FullName)"; Get-ChildItem $_.FullName | Select-Object Name,Length | Format-Table | Out-String
             Get-Content (Join-Path $_.FullName "actualizar.cmd") -ErrorAction SilentlyContinue
             Get-Content (Join-Path $_.FullName "actualizar.log") -ErrorAction SilentlyContinue
+            Get-Content (Join-Path $_.FullName "robocopy.log") -ErrorAction SilentlyContinue | Select-Object -Last 15
           }
           "---- versión instalada (exe) ----"
           (Get-Item $exe).VersionInfo | Format-List FileVersion,ProductVersion | Out-String

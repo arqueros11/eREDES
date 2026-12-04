@@ -188,6 +188,61 @@ def _extract(zip_path: Path) -> Path:
     return exes[0].parent
 
 
+def windows_script(new: Path, target: Path, pid: int) -> str:
+    """Script que espera a que eREDES se cierre, copia la versión nueva y la vuelve a abrir.
+
+    Todo queda registrado en actualizar.log. No usa `timeout` (falla sin consola) sino `ping`, reintenta
+    la copia si un archivo sigue ocupado y SIEMPRE vuelve a abrir eREDES (aunque la copia falle).
+    """
+    excl = " ".join(f'"{d}"' for d in sorted(USER_DATA))
+    exe = target / "eREDES.exe"
+    return "\r\n".join([
+        "@echo off",
+        "chcp 65001 >nul",
+        "setlocal",
+        'set "LOG=%~dp0actualizar.log"',
+        'echo %date% %time% inicio (esperando que se cierre eREDES, PID ' + str(pid) + ') >> "%LOG%"',
+        "set /a n=0",
+        ":wait",
+        f'tasklist /FI "PID eq {pid}" /NH 2>nul | find " {pid} " >nul',
+        "if errorlevel 1 goto closed",
+        "set /a n+=1",
+        "if %n% GEQ 120 goto closed",
+        "ping -n 2 127.0.0.1 >nul",
+        "goto wait",
+        ":closed",
+        'echo %time% eREDES cerrado >> "%LOG%"',
+        "ping -n 2 127.0.0.1 >nul",
+        "set /a tries=0",
+        ":copy",
+        f'robocopy "{new}" "{target}" /E /R:5 /W:2 /XD {excl} /NP /NFL /NDL /NJH /LOG+:"%~dp0robocopy.log" >nul',
+        "set rc=%errorlevel%",
+        'echo %time% robocopy codigo %rc% (menor que 8 = correcto) >> "%LOG%"',
+        "if %rc% LSS 8 goto run",
+        "set /a tries+=1",
+        "if %tries% GEQ 5 goto run",
+        "ping -n 4 127.0.0.1 >nul",
+        "goto copy",
+        ":run",
+        f'start "" "{exe}"',
+        'echo %time% eREDES abierto de nuevo >> "%LOG%"',
+        "",
+    ])
+
+
+def _launch_windows_script(workdir: Path, new: Path, target: Path, pid: int) -> None:
+    script = workdir / "actualizar.cmd"
+    script.write_text(windows_script(new, target, pid), encoding="utf-8")
+    cmd = ["cmd.exe", "/c", str(script)]
+    base = 0x00000008 | 0x00000200          # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    breakaway = 0x01000000                   # CREATE_BREAKAWAY_FROM_JOB: sobrevive aunque cierren a eREDES
+    try:
+        proc = subprocess.Popen(cmd, creationflags=base | breakaway, close_fds=True, cwd=str(workdir))
+    except OSError:                          # el entorno no permite salir del "job": sin ese indicador
+        proc = subprocess.Popen(cmd, creationflags=base, close_fds=True, cwd=str(workdir))
+    log.info("Script de actualización iniciado (PID %s): %s", proc.pid, script)
+
+
 def install(zip_path: Path) -> None:
     """Lanza el script de reemplazo y devuelve; la app debe cerrarse justo después."""
     if not can_self_update():
@@ -196,15 +251,7 @@ def install(zip_path: Path) -> None:
     target = install_dir()
     pid = os.getpid()
     if IS_WINDOWS:
-        excl = " ".join(f'"{d}"' for d in USER_DATA)
-        script = zip_path.parent / "actualizar.cmd"
-        script.write_text(
-            "@echo off\r\n"
-            f":wait\r\ntasklist /FI \"PID eq {pid}\" | find \"{pid}\" >nul && (timeout /t 1 /nobreak >nul & goto wait)\r\n"
-            f"robocopy \"{new}\" \"{target}\" /E /R:3 /W:1 /XD {excl} /NFL /NDL /NJH /NJS >nul\r\n"
-            f"start \"\" \"{target / 'eREDES.exe'}\"\r\n",
-            encoding="ascii", errors="ignore")
-        subprocess.Popen(["cmd.exe", "/c", str(script)], creationflags=0x08000000 | 0x00000008)  # sin ventana, detached
+        _launch_windows_script(zip_path.parent, new, target, pid)
     else:
         backup = target.with_name(target.name + ".anterior")
         script = zip_path.parent / "actualizar.sh"

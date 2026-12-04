@@ -1,4 +1,5 @@
 import io
+import sys
 import json
 import zipfile
 
@@ -78,3 +79,45 @@ def test_download_verifies_sha(monkeypatch, tmp_path):
 
 def test_dev_mode_cannot_self_update():
     assert not updater.can_self_update()   # las pruebas no corren desde el .exe/.app
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Script real de actualización (Windows)")
+def test_windows_update_script_real(tmp_path):
+    """El script espera a que se cierre la app, copia la versión nueva sin tocar DRIVERS/data y la reabre."""
+    import shutil
+    import subprocess
+    import time
+
+    from app.core import updater
+    new, target = tmp_path / "nuevo con espacios ñ" / "eREDES", tmp_path / "instalado á" / "eREDES"
+    (new / "_internal").mkdir(parents=True)
+    (new / "_internal" / "lib.txt").write_text("v2")
+    shutil.copy2(r"C:\Windows\System32\whoami.exe", new / "eREDES.exe")      # "app" inofensiva
+    (target / "_internal").mkdir(parents=True)
+    (target / "_internal" / "lib.txt").write_text("v1")
+    (target / "DRIVERS").mkdir()
+    (target / "DRIVERS" / "mio.txt").write_text("del tecnico")
+    (new / "DRIVERS").mkdir()
+    (new / "DRIVERS" / "mio.txt").write_text("NO DEBE PISAR")
+    app = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(4)"])   # "eREDES" abierto
+    updater._launch_windows_script(tmp_path, new, target, app.pid)
+    time.sleep(1.5)
+    assert (target / "_internal" / "lib.txt").read_text() == "v1"     # aún no copia: la app sigue abierta
+    app.wait()
+    t0 = time.time()
+    log = tmp_path / "actualizar.log"
+    while time.time() - t0 < 40 and not (log.exists() and "abierto de nuevo" in log.read_text("utf-8", "ignore")):
+        time.sleep(0.5)
+    text = log.read_text("utf-8", "ignore")
+    assert "abierto de nuevo" in text, text
+    assert (target / "_internal" / "lib.txt").read_text() == "v2"
+    assert (target / "DRIVERS" / "mio.txt").read_text() == "del tecnico"
+
+
+def test_windows_script_contents():
+    from pathlib import Path
+
+    from app.core import updater
+    s = updater.windows_script(Path(r"C:\t\nuevo\eREDES"), Path(r"C:\Program Files\eREDES á"), 1234)
+    assert "timeout" not in s and "ping -n" in s and '/XD "DRIVERS" "data" "logs" "reports"' in s
+    assert 'start "" "C:\\Program Files\\eREDES á' in s and "1234" in s and "\r\n" in s
