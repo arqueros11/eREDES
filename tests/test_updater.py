@@ -121,3 +121,39 @@ def test_windows_script_contents():
     s = updater.windows_script(Path(r"C:\t\nuevo\eREDES"), Path(r"C:\Program Files\eREDES O'Neil á"), 1234)
     assert "Wait-Process -Id 1234" in s and "/XD 'DRIVERS', 'data', 'logs', 'reports'" in s
     assert "'C:\\Program Files\\eREDES O''Neil á'" in s and "Start-Process" in s and "\r\n" in s
+
+
+def test_check_falls_back_when_github_limits(monkeypatch):
+    """Con el límite de consultas de la API (HTTP 403) se usa la página de la última versión."""
+    import urllib.error
+
+    class R:
+        headers = {"Content-Length": "123"}
+
+        def __init__(self, u):
+            self.u = u
+
+        def geturl(self):
+            return self.u.replace("/latest", "/tag/ERMA.V99.0.1")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def urlopen(req, **k):
+        if "api.github.com" in req.full_url:
+            raise urllib.error.HTTPError(req.full_url, 403, "rate limit", {}, None)
+        return R(req.full_url)
+    monkeypatch.setattr(updater.urllib.request, "urlopen", urlopen)
+    i = updater.check("a/b")
+    assert i.available and i.latest == "99.0.1" and i.asset_size == 123
+    assert i.asset_url.startswith("https://github.com/a/b/releases/download/ERMA.V99.0.1/eREDES-")
+    assert i.sha256_url == i.asset_url + ".sha256"
+
+
+def test_stylesheet_paths_with_spaces():
+    from app.ui import theme
+    q = theme.qss(theme.LIGHT, "C:/Program Files/eREDES Técnico/a.png", "C:/Program Files/b.png")
+    assert 'url("C:/Program Files/eREDES Técnico/a.png")' in q and 'url("C:/Program Files/b.png")' in q

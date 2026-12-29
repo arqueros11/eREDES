@@ -41,9 +41,9 @@ class SettingsPage(BasePage):
         g = Group("Actualizaciones")
         g.add(Row("Buscar actualización ahora", f"Tienes {version_label()}", "mdi6.download", "blue",
                   on_click=lambda: self.window().check_updates(manual=True)))
-        g.add(Row("Avisar cuando haya una nueva", "", "mdi6.information-variant", "teal", trailing=self._switch("auto_check_updates")))
+        g.add(Row("Avisar cuando haya una nueva", "", "mdi6.information-variant", "teal", trailing=self._switch("auto_check_updates"), wrap=True))
         g.add(Row("Instalarla sola al abrir", "Con 10 segundos para decir que no", "mdi6.auto-fix", "green",
-                  trailing=self._switch("auto_install_updates")))
+                  trailing=self._switch("auto_install_updates"), wrap=True))
         self.add(g)
 
         g = Group("Tus datos")

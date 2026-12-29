@@ -256,6 +256,7 @@ class MainWindow(QMainWindow):
             self._upd_busy = False
             self._upd_text = "Actualizar"
             self._fit_update_btn()
+            log.info("Actualización: última versión %s (instalada %s)", info.latest, info.current)
             if info.available:
                 self._mark_update(info)
                 if manual:
@@ -270,6 +271,7 @@ class MainWindow(QMainWindow):
 
         def fail(msg):
             self._upd_busy = False
+            log.info("Actualización: %s", msg)
             self._upd_text = "Actualizar"
             self._fit_update_btn()
             if manual:

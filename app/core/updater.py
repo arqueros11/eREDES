@@ -78,6 +78,28 @@ def asset_suffix() -> str:
     return "Windows" if IS_WINDOWS else ("macOS" if IS_MACOS else "Linux")
 
 
+def _check_by_page(repo: str, timeout: float) -> UpdateInfo:
+    """Última versión siguiendo la redirección de /releases/latest (no tiene el límite de consultas de la API)."""
+    url = f"https://github.com/{repo}/releases/latest"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "eREDES-updater"}, method="HEAD")
+        with urllib.request.urlopen(req, timeout=timeout, context=_ctx()) as r:
+            final = r.geturl()
+        if "/tag/" not in final:
+            raise UpdateError(f"No hay versiones publicadas en {repo}.")
+        tag = final.rsplit("/tag/", 1)[1]
+        name = f"eREDES-{asset_suffix()}.zip"
+        asset = f"https://github.com/{repo}/releases/download/{tag}/{name}"
+        req = urllib.request.Request(asset, headers={"User-Agent": "eREDES-updater"}, method="HEAD")
+        with urllib.request.urlopen(req, timeout=timeout, context=_ctx()) as r:
+            size = int(r.headers.get("Content-Length") or 0)
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise UpdateError(f"Sin conexión con GitHub: {getattr(e, 'reason', e)}")
+    return UpdateInfo(current=paths.APP_VERSION, latest=re.sub(r"^[^\d]*", "", tag),
+                      available=_parse_version(tag) > _parse_version(paths.APP_VERSION), asset_name=name, asset_url=asset,
+                      asset_size=size, sha256_url=asset + ".sha256", page_url=final)
+
+
 def check(repo: str | None = None, timeout: float = 10) -> UpdateInfo:
     repo = (repo or config.get("github_repo") or "").strip().strip("/")
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
@@ -89,6 +111,9 @@ def check(repo: str | None = None, timeout: float = 10) -> UpdateInfo:
     except urllib.error.HTTPError as e:
         if e.code == 404:
             raise UpdateError(f"No hay versiones publicadas en {repo} (o el repositorio es privado).")
+        if e.code in (403, 429) and not (config.get("github_token") or "").strip():
+            log.info("GitHub limitó las consultas (HTTP %s): se usa la página de la última versión", e.code)
+            return _check_by_page(repo, timeout)
         if e.code in (401, 403):
             raise UpdateError("GitHub rechazó el acceso (repositorio privado o límite de consultas). "
                               "Añada un token en Ajustes.")

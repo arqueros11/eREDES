@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import concurrent.futures as cf
 import errno
+import logging
 import re
 import socket
 import statistics
+import threading
 import time
 from dataclasses import dataclass
 
@@ -13,6 +15,8 @@ from app.core.platform_info import IS_MACOS, IS_WINDOWS
 from app.core.shell import run
 
 from .oui import normalize_mac
+
+log = logging.getLogger("eredes.probes")
 
 _RTT = re.compile(r"(?:time|tiempo|zeit|temps|tempo)\s*[=<]\s*([\d.,]+)\s*ms", re.I)
 
@@ -136,14 +140,41 @@ class _ICMP_ECHO_REPLY(__import__("ctypes").Structure):
                 ("OptionsData", _c.c_void_p)]
 
 
+_icmp_lock = threading.Lock()
+_icmp_api = None
+
+
+def _icmp():
+    """iphlpapi.dll con los tipos declarados UNA sola vez.
+
+    Antes se declaraban en cada ping: con decenas de hilos a la vez, uno podía usar la función sin tipos y
+    fallar con «int too long to convert» según el número interno que asignara Windows.
+    """
+    global _icmp_api
+    import ctypes
+    with _icmp_lock:
+        if _icmp_api is None:
+            try:
+                api = ctypes.WinDLL("iphlpapi")  # type: ignore[attr-defined]
+            except (AttributeError, OSError):
+                _icmp_api = False
+                return None
+            api.IcmpCreateFile.argtypes = []
+            api.IcmpCreateFile.restype = ctypes.c_void_p
+            api.IcmpSendEcho.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_char_p, ctypes.c_ushort,
+                                         ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong]
+            api.IcmpSendEcho.restype = ctypes.c_ulong
+            api.IcmpCloseHandle.argtypes = [ctypes.c_void_p]
+            _icmp_api = api
+    return _icmp_api or None
+
+
 def _ping_windows_api(ip: str, timeout_ms: int) -> tuple[bool, float | None] | None:
     """Ping con IcmpSendEcho (iphlpapi.dll): sin administrador y sin lanzar procesos."""
     import ctypes
-    try:
-        api = ctypes.windll.iphlpapi  # type: ignore[attr-defined]
-    except (AttributeError, OSError):
+    api = _icmp()
+    if api is None:
         return None
-    api.IcmpCreateFile.restype = ctypes.c_void_p
     h = api.IcmpCreateFile()
     if not h or h == ctypes.c_void_p(-1).value:
         return None
@@ -152,17 +183,23 @@ def _ping_windows_api(ip: str, timeout_ms: int) -> tuple[bool, float | None] | N
         size = ctypes.sizeof(_ICMP_ECHO_REPLY) + len(data) + 8
         buf = ctypes.create_string_buffer(size)
         addr = int.from_bytes(socket.inet_aton(ip), "little")
-        api.IcmpSendEcho.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_char_p, ctypes.c_ushort,
-                                     ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong]
-        n = api.IcmpSendEcho(h, addr, data, len(data), None, buf, size, timeout_ms)
-        if n == 0:
+        if not api.IcmpSendEcho(h, addr, data, len(data), None, buf, size, timeout_ms):
             return False, None
         rep = _ICMP_ECHO_REPLY.from_buffer_copy(buf.raw[:ctypes.sizeof(_ICMP_ECHO_REPLY)])
         if rep.Status != 0:
             return False, None
         return True, float(max(rep.RoundTripTime, 0.5))
     finally:
-        api.IcmpCloseHandle(ctypes.c_void_p(h))
+        api.IcmpCloseHandle(h)
+
+
+def _ping_safe(ip: str, timeout_ms: int) -> tuple[bool, float | None]:
+    """Un fallo en una IP no debe cancelar la búsqueda en toda la red."""
+    try:
+        return ping(ip, timeout_ms)
+    except Exception:  # noqa: BLE001
+        log.exception("Ping a %s", ip)
+        return False, None
 
 
 def ping_sweep(ips: list[str], timeout_ms: int = 800, retries: int = 1, workers: int = 64) -> dict[str, float]:
@@ -172,7 +209,7 @@ def ping_sweep(ips: list[str], timeout_ms: int = 800, retries: int = 1, workers:
         return res
     out: dict[str, float] = {}
     with cf.ThreadPoolExecutor(max_workers=workers) as ex:
-        for ip, (ok, rtt) in zip(ips, ex.map(lambda i: ping(i, timeout_ms), ips)):
+        for ip, (ok, rtt) in zip(ips, ex.map(lambda i: _ping_safe(i, timeout_ms), ips)):
             if ok:
                 out[ip] = rtt or 0.0
     return out

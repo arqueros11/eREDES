@@ -76,8 +76,8 @@ def tint(color: str, alpha: int) -> str:
 
 def qss(p: Palette, check_img: str = "", arrow_img: str = "") -> str:
     btn, btn_over = ("#E5EAF0", "#D9E0E8") if p.name == "light" else ("#333840", "#3F454E")
-    check = f"image: url({check_img});" if check_img else "image: none;"
-    arrow = f"image: url({arrow_img}); width: 14px; height: 14px;" if arrow_img else "image: none;"
+    check = f'image: url("{check_img}");' if check_img else "image: none;"
+    arrow = f'image: url("{arrow_img}"); width: 14px; height: 14px;' if arrow_img else "image: none;"
     return f"""
 * {{ outline: 0; }}
 QWidget {{ color: {p.text}; font-size: 16px; }}

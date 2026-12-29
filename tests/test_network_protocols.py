@@ -1,6 +1,9 @@
 import socket
 import struct
+import sys
 import threading
+
+import pytest
 
 from app.network import mdns, snmp
 from app.network.oui import normalize_mac, vendor
@@ -142,3 +145,16 @@ def test_classify_device_types():
     assert c(open_ports=[], vendor="(MAC aleatoria/local)")[0] == "Celular / portátil"
     t, why = c(open_ports=[])
     assert t == "Dispositivo" and why
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="ICMP nativo de Windows")
+def test_windows_icmp_many_threads():
+    """Muchos pings a la vez desde cero no fallan (regresión: «int too long to convert»)."""
+    import concurrent.futures as cf
+
+    from app.network import probes
+    for _ in range(40):
+        probes._icmp_api = None                    # vuelve a cargar la librería con todos los hilos a la vez
+        with cf.ThreadPoolExecutor(64) as ex:
+            res = list(ex.map(lambda _i: probes._ping_windows_api("127.0.0.1", 500), range(128)))
+        assert all(r and r[0] for r in res), [r for r in res if not (r and r[0])][:3]
