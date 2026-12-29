@@ -209,9 +209,11 @@ def ping_sweep(ips: list[str], timeout_ms: int = 800, retries: int = 1, workers:
         return res
     out: dict[str, float] = {}
     with cf.ThreadPoolExecutor(max_workers=workers) as ex:
-        for ip, (ok, rtt) in zip(ips, ex.map(lambda i: _ping_safe(i, timeout_ms), ips)):
-            if ok:
-                out[ip] = rtt or 0.0
+        for _ in range(1 + max(0, retries)):       # un ping perdido no debe esconder un equipo
+            left = [i for i in ips if i not in out]
+            for ip, (ok, rtt) in zip(left, ex.map(lambda i: _ping_safe(i, timeout_ms), left)):
+                if ok:
+                    out[ip] = rtt or 0.0
     return out
 
 
