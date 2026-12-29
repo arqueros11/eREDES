@@ -8,19 +8,23 @@ Funciona **sin internet** (todo es local); solo el Speed Test necesita conexión
 | macOS 11+ (Apple Silicon / Intel) | `eREDES.app` | Doble clic (la 1.ª vez: clic derecho → Abrir) |
 | Windows 10 / 11 | carpeta `eREDES\` con `eREDES.exe` | Doble clic (pide administrador) |
 
-## Herramientas
+## Qué hace
 
-| Herramienta | Qué hace |
+Una sola pantalla de inicio con acciones; cada una se abre y se vuelve con **Atrás**. Se adapta desde el tamaño de un
+teléfono (380 px) hasta pantalla completa.
+
+| Acción | Qué hace |
 |---|---|
-| **Impresoras** | Lista las impresoras reales del sistema. Alta con 4 campos: Nombre · Controlador · IP · Puerto. Editar, cambiar IP/puerto/driver, eliminar, prueba de impresión (ticket ESC/POS, página del sistema o directa TCP), vaciar/reiniciar cola, reiniciar servicio de impresión. |
-| **Escáner** | Interfaces (IP, máscara, gateway, DNS, MAC, Wi-Fi/Ethernet). Escaneo por red, rango o IP: ICMP + TCP + ARP + DNS inverso + web + SNMP. Tabla IP · MAC · Hostname · Fabricante · Puertos · Estado · Tipo. "Usar en nueva impresora". Comprobación de disponibilidad de IP (nunca afirma que esté libre si no responde). |
-| **Drivers** | Biblioteca local en `DRIVERS/` (Fabricante → Modelo → Paquetes). Importa archivos, ZIP y carpetas; INF, EXE, MSI, PKG, PPD, DMG. SHA-256, duplicados, firmas digitales, compatibilidad SO/arquitectura, instalación con validaciones. |
-| **Recuperar IP** | Encuentra impresoras configuradas en otra subred (Bonjour), añade una IP temporal secundaria (sin tocar la IP principal), escanea la subred de fábrica, cambia la IP con el perfil del fabricante, verifica y **restaura la red** (también al cerrar la app). |
-| **Diagnóstico** | Ping, puerto TCP, cola, servicio, controlador, estado ESC/POS real (papel, tapa, cortador, errores) y SNMP (Printer-MIB). Estados: Correcto · Error · Desconectado · No disponible · No compatible · No se pudo determinar. Prueba de conectividad a internet. |
-| **Speed Test** | Descarga, subida, ping, jitter y pérdida reales contra Cloudflare. |
-| **Monitor** | CPU, RAM, disco, procesos, temperatura (si el SO la expone), SMART, sistema y servicio de impresión. |
-| **Informes** | PDF de la intervención (equipo, SO, red, dispositivos, impresoras, drivers, diagnósticos, pruebas, errores) + historial y logs. |
-| **Ajustes** | Tema claro/oscuro, puertos, tiempos, comunidad SNMP, subredes de fábrica, copia de seguridad/restauración. |
+| **Instalar impresoras** | Las busca en la red, imprime su número para saber cuál es cuál y las instala con nombre, driver y ticket de prueba. |
+| **No imprime** | Revisa conexión, cola, papel, tapa y cortador; lo explica en palabras simples y ofrece el arreglo. |
+| **Ver la red** | Qué equipo hay en cada IP (impresora, cámara, router, PC…) y mapa de IPs libres. |
+| **Cambiar IP** | Encuentra impresoras de otra red (IP temporal que se quita sola), sugiere una IP libre y comprueba el cambio. |
+| **Ping** | Continuo, de una o varias IPs, con aviso al responder o caerse. |
+| **Internet** | Velocidad real y dónde está la falla. |
+| **Drivers** | Biblioteca por marca y modelo (`DRIVERS/`), con firmas y SHA-256. |
+| **Esta PC** | Procesador, memoria, disco, procesos y datos del equipo. |
+
+Revisión visual automática: `.venv/bin/python tools/ui_audit.py [carpeta]`.
 
 ## Biblioteca de drivers
 
@@ -85,10 +89,10 @@ Pruebas sin impresora física: `tools/escpos_emulator.py` emula una térmica ESC
 
 ## Versiones y botón "Actualizar"
 
-* La versión se muestra como **ERMA.V1.0.0** (abajo a la izquierda, junto al botón **Actualizar**).
+* La versión se muestra como **ERMA.V1.0.0** (al pie del inicio; el botón **Actualizar** está arriba a la derecha).
 * El botón consulta las *Releases* del repositorio de GitHub configurado en **Ajustes → Actualizaciones**
   (por defecto `arqueros11/eREDES`), descarga el `.zip` de su sistema, verifica tamaño y SHA-256,
-  reemplaza el programa y lo reinicia. **Nunca toca** `DRIVERS`, `data`, `logs` ni `reports`.
+  reemplaza el programa y lo reinicia. **Nunca toca** `DRIVERS`, `data`, ni `logs`.
 * Al abrir, la app busca versiones nuevas en silencio; sin internet simplemente no avisa.
 * Repositorio privado: añada un token de GitHub (solo lectura) en Ajustes. Público: no hace falta nada.
 
@@ -114,7 +118,7 @@ Desde ese momento, el botón **Actualizar** de cada PC la instala.
 ```
 main.py                 arranque
 app/core/               rutas, validación, comandos seguros, tareas en segundo plano, logs, ajustes
-app/database/           SQLite (fabricantes, modelos, drivers, impresoras, historial, diagnósticos, informes, logs)
+app/database/           SQLite (fabricantes, modelos, drivers, impresoras, historial, diagnósticos, logs)
 app/drivers/            biblioteca, analizadores (INF/PPD/PKG/EXE/MSI/DMG) e instaladores con validaciones
 app/platform/windows/   PowerShell PrintManagement, pnputil, winspool RAW, IP temporal
 app/platform/macos/     CUPS (lpadmin/lpstat/lp), installer, ifconfig alias
@@ -123,9 +127,8 @@ app/printers/           orquestación de alta/edición/pruebas y protocolo ESC/P
 app/diagnostics/        diagnóstico de impresoras y conectividad
 app/speed_test/         speed test
 app/system_monitor/     CPU, RAM, disco, procesos, SMART
-app/reports/            informes PDF
 app/ui/                 interfaz PySide6 (estilo Apple, claro/oscuro)
 tests/                  25 pruebas (incluye integración real con CUPS)
 ```
 
-Datos: `data/eredes.db`, logs en `logs/`, informes en `reports/`.
+Datos: `data/eredes.db`, logs en `logs/`.

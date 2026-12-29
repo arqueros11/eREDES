@@ -39,7 +39,7 @@ def internet_ok(timeout: float = 2.5) -> bool:
 def run_connectivity(ctx, stability_pings: int = 20) -> list[ConnCheck]:
     out: list[ConnCheck] = []
     gw, iface = default_gateway()
-    ctx.progress(5, "Gateway…")
+    ctx.progress(5, "Revisando el router…")
     if gw:
         st = probes.ping_stats(gw, count=5, timeout_ms=1000, interval=0.2)
         ok = st.received > 0
@@ -49,19 +49,19 @@ def run_connectivity(ctx, stability_pings: int = 20) -> list[ConnCheck]:
     else:
         out.append(ConnCheck("Gateway", False, "No hay ruta por defecto: el equipo no tiene salida configurada."))
     ctx.check()
-    ctx.progress(30, "DNS…")
+    ctx.progress(30, "Revisando el DNS…")
     servers = dns_servers()
     ok, ms, info = _dns_resolve("www.google.com")
     out.append(ConnCheck("Resolución DNS", ok, (f"www.google.com → {info} en {ms:.0f} ms" if ok else
                                                 f"Fallo: {info}") + f" · servidores: {', '.join(servers) or '—'}", ms))
     ctx.check()
-    ctx.progress(50, "Conectividad externa…")
+    ctx.progress(50, "Probando la salida a internet…")
     for host, port, label in (("1.1.1.1", 443, "Cloudflare 1.1.1.1:443"), ("8.8.8.8", 53, "Google DNS 8.8.8.8:53")):
         stt, rtt = probes.tcp_probe(host, port, 3)
         out.append(ConnCheck(f"Conexión externa ({label})", stt == "open",
                              f"{rtt:.0f} ms" if stt == "open" else "Sin conexión", rtt))
     ctx.check()
-    ctx.progress(65, "Estabilidad…")
+    ctx.progress(65, "Midiendo la estabilidad…")
     target = "1.1.1.1"
     st = probes.ping_stats(target, count=stability_pings, timeout_ms=1000, interval=0.2)
     if st.received:

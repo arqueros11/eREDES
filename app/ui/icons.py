@@ -11,21 +11,6 @@ try:
 except Exception:  # noqa: BLE001
     qta = None
 
-NAV = {
-    "setup": "mdi6.monitor-arrow-down-variant",
-    "ping": "mdi6.pulse",
-    "scanner": "mdi6.radar",
-    "printers": "mdi6.printer-outline",
-    "drivers": "mdi6.folder-cog-outline",
-    "recovery": "mdi6.ip-network-outline",
-    "diagnostics": "mdi6.stethoscope",
-    "speedtest": "mdi6.speedometer",
-    "monitor": "mdi6.chart-areaspline",
-    "reports": "mdi6.file-document-outline",
-    "settings": "mdi6.cog-outline",
-}
-
-
 def icon(name: str, color: str | None = None, size: int | None = None) -> QIcon:
     if qta is None:
         return QIcon()
@@ -85,6 +70,15 @@ def app_icon() -> QIcon:
     for s in (16, 32, 64, 128, 256, 512):
         ic.addPixmap(logo_pixmap(s))
     return ic
+
+
+def ensure_arrow_image() -> str:
+    """PNG de la flecha de los desplegables (gris: se ve bien en claro y oscuro)."""
+    from app.core import paths
+    f = paths.data_dir() / "ui_arrow.png"
+    if not f.exists():
+        pixmap("mdi6.unfold-more-horizontal", "#8E8E93", 32).save(str(f))
+    return f.as_posix()
 
 
 def ensure_check_image() -> str:

@@ -20,4 +20,4 @@ Notas
   - Windows pedira permiso de administrador al abrir: es necesario para instalar
     impresoras, puertos y drivers.
   - Tus drivers van en la carpeta DRIVERS que esta junto a eREDES.exe.
-  - Las actualizaciones nunca borran DRIVERS, data, logs ni reports.
+  - Las actualizaciones nunca borran DRIVERS, data ni logs.

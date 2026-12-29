@@ -1,23 +1,26 @@
-"""Biblioteca local de drivers: Fabricante → Modelo → Paquetes."""
+"""Drivers: tu biblioteca de controladores y programas de cada marca, en una sola lista."""
 from __future__ import annotations
 
 import json
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLineEdit,
-                               QListWidget, QListWidgetItem, QMenu, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QFileDialog
 
 from app.core import paths
+from app.core.platform_info import arch_key, os_key
 from app.core.validation import ValidationError
 
-from .. import theme
 from ..bus import bus, notify
-from ..widgets import Card, TaskPanel, button, confirm, fill_table, info_dialog, make_table, selected_data
+from ..dialogs import need_admin
+from ..ios import (AdaptiveBox, Combo, FieldRow, Group, Notice, Row, Sheet, ask_text, big_button, choose, field,
+                   hero_button)
+from ..widgets import TaskPanel, confirm, info_dialog
 from .base import BasePage
 
-SIG_LABEL = {"valida": "Válida", "invalida": "Inválida", "sin_firma": "Sin firma", "no_verificable": "No verificable",
-             "no_verificada": "No verificada", "no_aplica": "N/A (hash)"}
+SIG_LABEL = {"valida": "Firma válida", "invalida": "Firma inválida", "sin_firma": "Sin firma", "no_verificable": "Sin verificar",
+             "no_verificada": "Sin verificar", "no_aplica": "No lleva firma"}
+FILES = "Drivers (*.inf *.exe *.msi *.pkg *.mpkg *.ppd *.gz *.dmg *.zip);;Todos (*)"
 
 
 def _lib():
@@ -28,430 +31,229 @@ def _lib():
 class DriversPage(BasePage):
     key = "drivers"
     title = "Drivers"
+    hint = "Tus controladores y programas por marca, listos para instalar."
+    icon = "mdi6.folder-cog"
+    color = "teal"
 
     def __init__(self):
         super().__init__()
-        bar = QHBoxLayout()
-        bar.setSpacing(10)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Buscar driver, modelo o fabricante…")
-        self.search.setMinimumHeight(40)
-        self.search.returnPressed.connect(self.do_search)
-        bar.addWidget(self.search, 1)
-        bar.addWidget(button("Sincronizar", "", "mdi6.refresh", self.sync, "Leer de nuevo la carpeta DRIVERS"))
-        bar.addWidget(button("Abrir carpeta", "", "mdi6.folder-open-outline",
-                             lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.drivers_dir())))))
-        tools = button("Herramientas", "", "mdi6.shield-check")
-        m = QMenu(tools)
-        m.addAction("Verificar integridad (SHA-256)", self.verify_all)
-        m.addAction("Buscar duplicados", self.duplicates)
-        tools.setMenu(m)
-        bar.addWidget(tools)
-        self.root.addLayout(bar)
-
-        cols = QHBoxLayout()
-        cols.setSpacing(14)
-        # fabricantes
-        mc = Card("Fabricantes", icon_name="mdi6.factory")
-        self.mfr = QListWidget()
-        self.mfr.setObjectName("Master")
-        self.mfr.currentItemChanged.connect(lambda *_: self.load_models())
-        mc.add(self.mfr, 1)
-        mb = QHBoxLayout()
-        mb.addWidget(button("", "", "mdi6.plus", self.add_mfr, "Añadir fabricante"))
-        mb.addWidget(button("", "", "mdi6.pencil-outline", self.edit_mfr, "Editar fabricante"))
-        mb.addWidget(button("", "", "mdi6.delete-outline", self.del_mfr, "Eliminar fabricante"))
-        mc.add(mb)
-        left = QVBoxLayout()          # fabricantes arriba, modelos abajo: deja más ancho a los paquetes
-        left.setSpacing(14)
-        left.addWidget(mc, 1)
-        # modelos
-        oc = Card("Modelos", icon_name="mdi6.chip")
-        self.models = QListWidget()
-        self.models.setObjectName("Master")
-        self.models.currentItemChanged.connect(lambda *_: self.load_packages())
-        oc.add(self.models, 1)
-        ob = QHBoxLayout()
-        ob.addWidget(button("", "", "mdi6.plus", self.add_model, "Añadir modelo"))
-        ob.addWidget(button("", "", "mdi6.pencil-outline", self.edit_model, "Renombrar modelo"))
-        ob.addWidget(button("", "", "mdi6.delete-outline", self.del_model, "Eliminar modelo"))
-        oc.add(ob)
-        left.addWidget(oc, 1)
-        holder = QWidget()
-        holder.setLayout(left)
-        holder.setMinimumWidth(200)
-        holder.setMaximumWidth(290)
-        left.setContentsMargins(0, 0, 0, 0)
-        cols.addWidget(holder, 2)
-        # paquetes
-        pc = Card("Paquetes", icon_name="mdi6.package-variant-closed")
-        self.pk = make_table(["Archivo", "Tipo", "Sistema", "Arquitectura", "Versión", "Firma", "Instalado",
-                              "Drivers"], stretch_col=7)
-        self.pk.doubleClicked.connect(lambda _i: self.details())
-        pc.add(self.pk, 1)
-        pb = QHBoxLayout()
-        pb.setSpacing(8)
-        imp = button("Importar", "Primary", "mdi6.download")
-        im = QMenu(imp)
-        im.addAction("Archivo (INF, EXE, MSI, PKG, PPD, DMG)", self.import_file)
-        im.addAction("Archivo ZIP", self.import_zip)
-        im.addAction("Carpeta completa", self.import_folder)
-        imp.setMenu(im)
-        pb.addWidget(imp)
-        self.install_btn = button("Instalar", "", "mdi6.play", self.install)
-        self.install_btn.setMinimumWidth(self.install_btn.sizeHint().width())
-        pb.addWidget(self.install_btn)
-        self.pk.itemSelectionChanged.connect(self._pkg_selected)
-        pb.addWidget(button("", "", "mdi6.eye-outline", self.details, "Detalles"))
-        more = button("", "", "mdi6.cog-outline", None, "Más opciones")
-        mm = QMenu(more)
-        mm.addAction("Editar metadatos (SO, arquitectura, versión)", self.edit_meta)
-        mm.addAction("Actualizar a nueva versión…", self.update_pkg)
-        mm.addAction("Verificar integridad y firma", self.verify_one)
-        more.setMenu(mm)
-        pb.addWidget(more)
-        pb.addStretch(1)
-        pb.addWidget(button("", "Danger", "mdi6.delete-outline", self.del_pkg, "Eliminar paquete"))
-        pc.add(pb)
-        cols.addWidget(pc, 6)
-        self.root.addLayout(cols, 1)
+        bar = AdaptiveBox(480)
+        self.search = field("Buscar driver, marca o modelo")
+        self.search.setMinimumHeight(50)
+        self.search.textChanged.connect(lambda _t: self.load())
+        bar.add(self.search, 1)
+        bar.add(hero_button("Agregar driver", "mdi6.plus", self.add_driver))
+        self.hero.add(bar)
         self.task = TaskPanel()
-        self.root.addWidget(self.task)
-        # drivers que llegan con una actualización (se copian al abrir la app)
-        bus.data_changed.connect(lambda area: area == "drivers" and self._shown_once and self.load_mfrs())
+        self.add(self.task)
+        from PySide6.QtWidgets import QVBoxLayout
+        self.list = QVBoxLayout()
+        self.list.setSpacing(20)
+        self.add(self.list)
+        self.groups: list[Group] = []
+        self.note = Notice()
+        self.note.hide()
+        self.add(self.note)
+        g = Group("Más")
+        g.add(Row("Marcas y modelos", "Crear, cambiar nombre o eliminar", "mdi6.tune", "indigo", on_click=self.brands))
+        g.add(Row("Abrir la carpeta DRIVERS", "", "mdi6.folder-open", "blue",
+                  on_click=lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.drivers_dir())))))
+        g.add(Row("Leer la carpeta otra vez", "Si copiaste archivos a mano", "mdi6.refresh", "teal", on_click=self.sync, chevron=False))
+        g.add(Row("Comprobar archivos", "Que ninguno esté dañado o cambiado", "mdi6.shield-check", "green", on_click=self.verify_all,
+                  chevron=False))
+        g.add(Row("Buscar repetidos", "", "mdi6.content-copy", "gray", on_click=self.duplicates, chevron=False))
+        self.add(g)
+        self.end()
+        bus.data_changed.connect(lambda area: area == "drivers" and self._shown_once and self.load())
 
     def first_show(self):
-        self.sync()
+        self.load()
+        self.sync(quiet=True)
 
-    # ------------------------------------------------------------ carga
-    def sync(self):
+    # ------------------------------------------------------------ lista
+    def sync(self, quiet: bool = False):
         def done(rep):
-            self.load_mfrs()
-            if rep.added or rep.updated or rep.removed:
-                notify("ok", "Biblioteca sincronizada", f"+{rep.added} · ~{rep.updated} · -{rep.removed}")
+            self.load()
             if rep.errors:
-                info_dialog(self, "Errores al leer DRIVERS", f"{len(rep.errors)} archivos con error", "\n".join(rep.errors),
-                            "warning")
+                info_dialog(self, "Algunos archivos no se pudieron leer", f"{len(rep.errors)} con problemas", "\n".join(rep.errors), "warning")
+            elif not quiet:
+                notify("ok", "Carpeta leída", f"{rep.added} nuevos · {rep.updated} cambiados · {rep.removed} quitados")
         self.task.run(lambda ctx: _lib().sync(ctx.progress), on_result=done)
 
-    def load_mfrs(self):
-        cur = self.mfr.currentItem().data(256) if self.mfr.currentItem() else None
-        self.mfr.blockSignals(True)
-        self.mfr.clear()
-        for m in _lib().manufacturers():
-            it = QListWidgetItem(f"{m['name']}   {m['n_packages']}")
-            it.setData(256, m["id"])
-            it.setToolTip(m["notes"] or m["name"])
-            self.mfr.addItem(it)
-            if m["id"] == cur:
-                self.mfr.setCurrentItem(it)
-        self.mfr.blockSignals(False)
-        if not self.mfr.currentItem() and self.mfr.count():
-            self.mfr.setCurrentRow(0)
-        else:
-            self.load_models()
-
-    def _mid(self):
-        it = self.mfr.currentItem()
-        return it.data(256) if it else None
-
-    def _moid(self):
-        it = self.models.currentItem()
-        return it.data(256) if it else None
-
-    def load_models(self):
-        mid = self._mid()
-        cur = self._moid()
-        self.models.blockSignals(True)
-        self.models.clear()
-        if mid:
-            for mo in _lib().models(mid):
-                it = QListWidgetItem(f"{mo['name']}   {mo['n_packages']}")
-                it.setData(256, mo["id"])
-                self.models.addItem(it)
-                if mo["id"] == cur:
-                    self.models.setCurrentItem(it)
-        self.models.blockSignals(False)
-        if not self.models.currentItem() and self.models.count():
-            self.models.setCurrentRow(0)
-        else:
-            self.load_packages()
-
-    def load_packages(self, rows=None):
-        moid = self._moid()
-        if rows is None:
-            rows = _lib().packages(moid) if moid else []
-        pal = theme.current()
-        data = [[r["filename"], "Herramienta" if r["pkg_type"] == "TOOL" else r["pkg_type"], r["os"], r["arch"],
-                 r["version"],
-                 SIG_LABEL.get(r["signature_status"], r["signature_status"]), "Sí" if r["installed"] else "",
-                 ", ".join(json.loads(r["driver_names"] or "[]"))[:120]] for r in rows]
-        fill_table(self.pk, data, data=[r["id"] for r in rows], colors={
-            5: lambda s: pal.success if s == "Válida" else (pal.danger if s in ("Inválida", "Sin firma") else None),
-            6: lambda s: pal.success if s == "Sí" else None})
-
-    def do_search(self):
+    def load(self):
+        for g in self.groups:
+            self.list.removeWidget(g)
+            g.hide()
+            g.deleteLater()
+        self.groups = []
         q = self.search.text().strip()
-        if not q:
-            self.load_packages()
-            return
-        rows = _lib().packages(search=q)
-        self.load_packages(rows)
-        notify("info", f"{len(rows)} resultados", q)
+        rows = _lib().packages(search=q) if q else _lib().packages()
+        by: dict[str, list] = {}
+        for r in rows:
+            by.setdefault(r["manufacturer"], []).append(r)
+        for m, rs in sorted(by.items()):
+            g = Group(m.replace("_", " ").title() if len(m) > 6 else m)
+            for r in sorted(rs, key=lambda x: (x["model"], x["pkg_type"] == "TOOL", x["filename"])):
+                self._row(g, r)
+            self.list.addWidget(g)
+            self.groups.append(g)
+        self.note.setVisible(not rows)
+        if q:
+            self.note.set("No encontré ninguno", f"Nada coincide con «{q}».", "info")
+        else:
+            self.note.set("Todavía no hay drivers", "Pulsa «Agregar driver» y elige el archivo del fabricante.", "info")
 
-    # ------------------------------------------------------------ fabricantes / modelos
-    def _ask(self, title, label, text=""):
-        val, ok = QInputDialog.getText(self, title, label, text=text)
-        return val.strip() if ok and val.strip() else None
+    def _row(self, g, r):
+        from app.drivers.analyzers import is_compatible
+        tool = r["pkg_type"] == "TOOL"
+        ok, _why = is_compatible(r["os"], r["arch"], os_key(), arch_key())
+        name = r["filename"].rsplit(".", 1)[0] if tool else r["filename"]
+        kind = "Programa para configurarla" if tool else f"Driver {r['pkg_type']}"
+        val, tone = ("Instalado", "ok") if r["installed"] else ("", "") if ok else (
+            "Solo Windows" if r["os"] == "windows" else "Solo Mac" if r["os"] == "macos" else "No sirve aquí", "muted")
+        g.add(Row(name, f"{r['model'].strip('_').title() if r['model'].startswith('_') else r['model']} · {kind}",
+                  "mdi6.tools" if tool else "mdi6.printer", ("teal" if tool else "blue") if ok else "gray", value=val, tone=tone,
+                  on_click=lambda pid=r["id"]: self.open_pkg(pid)))
+
+    # ------------------------------------------------------------ un paquete
+    def open_pkg(self, pid: int):
+        from app.drivers.installers import precheck
+        lib = _lib()
+        r = lib.package(pid)
+        if not r:
+            self.load()
+            return
+        tool = r["pkg_type"] == "TOOL"
+        s = Sheet(self, r["filename"], 540)
+        act: list = []
+
+        def go(k):
+            act.append(k)
+            s.accept()
+        if tool:
+            ok = os_key() == "windows"
+            s.add(Notice("Programa del fabricante", r["requirements"] or "", "info") if ok else
+                  Notice("Es un programa de Windows", "Ábrelo desde eREDES en una PC con Windows.", "warn"))
+        else:
+            pc = precheck(lib, pid)
+            ok = pc.ok
+            s.add(Notice("Listo para instalar" if ok else "No sirve en este equipo",
+                         "\n".join(pc.warnings if ok else pc.blocking), "ok" if ok else "warn"))
+        b = big_button("Abrir" if tool else "Instalar", "Primary", "mdi6.open-in-new" if tool else "mdi6.check-bold",
+                       lambda: go("open" if tool else "install"))
+        b.setEnabled(ok)
+        s.add(b)
+        g = Group()
+        g.add(Row("Marca y modelo", value=f"{r['manufacturer']} {r['model']}"))
+        if r["version"]:
+            g.add(Row("Versión", value=r["version"]))
+        g.add(Row("Funciona en", value=f"{r['os'].title()} · {r['arch']}"))
+        g.add(Row("Firma", value=SIG_LABEL.get(r["signature_status"], r["signature_status"])))
+        names = json.loads(r["driver_names"] or "[]")
+        if names:
+            g.add(Row("Controladores", ", ".join(names), wrap=True))
+        s.add(g)
+        g = Group()
+        g.add(Row("Comprobar archivo y firma", "", "mdi6.shield-check", "green", on_click=lambda: go("verify")))
+        g.add(Row("Reemplazar por una versión nueva", "", "mdi6.refresh", "blue", on_click=lambda: go("update")))
+        if not tool:
+            g.add(Row("Corregir sus datos", "Sistema, versión y nombre", "mdi6.pencil", "indigo", on_click=lambda: go("meta")))
+        g.add(Row("Eliminar", "Va a la papelera de eREDES", "mdi6.delete", "red", on_click=lambda: go("del"), title_tone="bad"))
+        s.add(g)
+        s.exec()
+        k = act[0] if act else ""
+        {"open": self.open_tool, "install": self.install, "verify": self.verify_one, "update": self.update_pkg, "meta": self.edit_meta,
+         "del": self.del_pkg}.get(k, lambda _p: None)(pid)
 
     def _try(self, fn, *a, ok_msg=""):
         try:
             r = fn(*a)
             if ok_msg:
                 notify("ok", ok_msg)
-            return r
+            return True if r is None else r
         except (ValidationError, OSError) as e:
-            notify("error", "No se pudo completar", str(e))
+            info_dialog(self, "No se pudo", str(e), kind="error")
             return None
-
-    def add_mfr(self):
-        name = self._ask("Nuevo fabricante", "Nombre:")
-        if name and self._try(_lib().add_manufacturer, name, ok_msg=f"Fabricante {name.upper()} creado"):
-            self.load_mfrs()
-
-    def edit_mfr(self):
-        mid = self._mid()
-        if not mid:
-            return
-        lib = _lib()
-        row = lib.db.one("SELECT * FROM manufacturers WHERE id=?", (mid,))
-        d = QDialog(self)
-        d.setWindowTitle("Editar fabricante")
-        f = QFormLayout(d)
-        name = QLineEdit(row["name"])
-        notes = QLineEdit(row["notes"])
-        lim = QLineEdit(row["limitations"])
-        f.addRow("Nombre", name)
-        f.addRow("Notas", notes)
-        f.addRow("Limitaciones", lim)
-        b = button("Guardar", "Primary", None, d.accept)
-        f.addRow(b)
-        if d.exec():
-            self._try(lib.rename_manufacturer, mid, name.text(), notes.text(), lim.text(), ok_msg="Guardado")
-            self.load_mfrs()
-
-    def del_mfr(self):
-        mid = self._mid()
-        if not mid:
-            return
-        name = self.mfr.currentItem().text().split()[0]
-        if confirm(self, f"Eliminar {name}", "La carpeta se moverá a la papelera de eREDES.", danger=True,
-                   ok_text="Eliminar"):
-            if self._try(_lib().delete_manufacturer, mid, ok_msg=f"{name} eliminado"):
-                self.load_mfrs()
-
-    def add_model(self):
-        mid = self._mid()
-        if not mid:
-            notify("info", "Seleccione un fabricante")
-            return
-        name = self._ask("Nuevo modelo", "Modelo:")
-        if name and self._try(_lib().add_model, mid, name, ok_msg=f"Modelo {name} creado"):
-            self.load_models()
-
-    def edit_model(self):
-        moid = self._moid()
-        if not moid:
-            return
-        name = self._ask("Renombrar modelo", "Modelo:", self.models.currentItem().text().split("   ")[0])
-        if name and self._try(_lib().rename_model, moid, name, ok_msg="Modelo renombrado") is not False:
-            self.load_models()
-
-    def del_model(self):
-        moid = self._moid()
-        if moid and confirm(self, "Eliminar modelo", "La carpeta se moverá a la papelera de eREDES.", danger=True,
-                            ok_text="Eliminar"):
-            self._try(_lib().delete_model, moid, ok_msg="Modelo eliminado")
-            self.load_models()
-
-    # ------------------------------------------------------------ importación
-    def _import(self, src):
-        moid = self._moid()
-        if not moid:
-            notify("info", "Seleccione un modelo")
-            return
-
-        def work(ctx):
-            lib = _lib()
-            created = lib.import_into_model(moid, src, ctx.progress)
-            lib.sync(ctx.progress)
-            return created
-
-        def done(created):
-            self.load_mfrs()
-            notify("ok", "Importado", ", ".join(c.name for c in created))
-            bus.data_changed.emit("drivers")
-        self.task.run(work, on_result=done)
-
-    def import_file(self):
-        f, _ = QFileDialog.getOpenFileName(self, "Importar driver", "",
-                                           "Drivers (*.inf *.exe *.msi *.pkg *.mpkg *.ppd *.gz *.dmg);;Todos (*)")
-        if f:
-            self._import(f)
-
-    def import_zip(self):
-        f, _ = QFileDialog.getOpenFileName(self, "Importar ZIP", "", "ZIP (*.zip)")
-        if f:
-            self._import(f)
-
-    def import_folder(self):
-        d = QFileDialog.getExistingDirectory(self, "Importar carpeta de drivers")
-        if d:
-            self._import(d)
-
-    # ------------------------------------------------------------ paquetes
-    def _pid(self):
-        pid = selected_data(self.pk)
-        if pid is None:
-            notify("info", "Seleccione un paquete")
-        return pid
-
-    def details(self):
-        pid = self._pid()
-        if pid is None:
-            return
-        from app.drivers.installers import precheck
-        lib = _lib()
-        r = lib.package(pid)
-        pc = precheck(lib, pid)
-        txt = (f"Fabricante: {r['manufacturer']}\nModelo: {r['model']}\nArchivo: {r['rel_path']}\n"
-               f"Tipo: {r['pkg_type']}  ·  SO: {r['os']}  ·  Arquitectura: {r['arch']}\nVersión: {r['version']}\n"
-               f"Proveedor: {r['provider']}\nSHA-256: {r['sha256']}\nTamaño: {r['size']:,} bytes\n"
-               f"Firma: {SIG_LABEL.get(r['signature_status'])} — {r['signature_detail']}\n"
-               f"Drivers: {', '.join(json.loads(r['driver_names'] or '[]')) or '—'}\n"
-               f"Notas: {r['requirements'] or '—'}\n\n"
-               + "\n".join("✗ " + x for x in pc.blocking) + ("\n" if pc.blocking else "")
-               + "\n".join("! " + x for x in pc.warnings) + ("\n" if pc.warnings else "")
-               + "\n".join("✓ " + x for x in pc.info))
-        info_dialog(self, r["filename"], "Listo para instalar" if pc.ok else "No instalable en este equipo", txt,
-                    "ok" if pc.ok else "error")
-
-    def _pkg_selected(self):
-        pid = selected_data(self.pk)
-        row = _lib().package(pid) if pid is not None else None
-        tool = bool(row and row["pkg_type"] == "TOOL")
-        self.install_btn.setText("Abrir" if tool else "Instalar")
-        self.install_btn.setToolTip("Abrir la herramienta del fabricante" if tool else "Instalar el driver")
 
     def open_tool(self, pid):
         from app.drivers.installers import open_tool
+        self.task.run(lambda _c: open_tool(_lib(), pid), cancellable=False, on_result=lambda r: notify("ok", r.message) if r.ok else
+                      info_dialog(self, "No se pudo abrir", r.message, r.detail, "warning"))
 
-        def done(r):
-            if r.ok:
-                notify("ok", r.message)
-            else:
-                info_dialog(self, "Herramienta", r.message, r.detail, "warning")
-        self.task.run(lambda _c: open_tool(_lib(), pid), on_result=done, cancellable=False)
-
-    def install(self, confirmed=False):
-        pid = self._pid()
-        if pid is None:
-            return
+    def install(self, pid, confirmed=False, chosen=None):
         from app.drivers.installers import install_package
-        lib = _lib()
-        if lib.package(pid)["pkg_type"] == "TOOL":
-            self.open_tool(pid)
+        if need_admin(self):
             return
-        names = json.loads(lib.package(pid)["driver_names"] or "[]")
-        chosen = None
-        if len(names) > 1:
-            n, ok = QInputDialog.getItem(self, "Modelo del INF", "Controlador a instalar:", names, 0, False)
-            if not ok:
+        names = json.loads(_lib().package(pid)["driver_names"] or "[]")
+        if len(names) > 1 and not chosen:
+            n = choose(self, "¿Qué modelo es?", [(x, x, "mdi6.printer", "blue") for x in names[:60]])
+            if not n:
                 return
             chosen = [n]
 
         def done(r):
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(40, lambda: after(r))
+
+        def after(r):
             if r.ok:
                 notify("ok", "Driver instalado", r.message)
-                self.load_packages()
+                self.load()
             elif r.data.get("needs_confirmation"):
-                if confirm(self, "Confirmar instalación", "Revise los avisos antes de continuar.", r.detail,
-                           danger=True, ok_text="Instalar", require_check="Confío en el origen de este driver"):
-                    self.task.run(lambda _c: install_package(_lib(), pid, True, chosen), on_result=done)
+                if confirm(self, "Antes de instalar", "Revisa los avisos.", r.detail, danger=True, ok_text="Instalar",
+                           require_check="Confío en el origen de este driver"):
+                    self.install(pid, True, chosen)
             else:
-                info_dialog(self, "Instalación", r.message, r.detail, "error")
-        self.task.run(lambda _c: install_package(lib, pid, confirmed, chosen), on_result=done)
+                info_dialog(self, "No se pudo instalar", r.message, r.detail, "error")
+        self.task.run(lambda _c: install_package(_lib(), pid, confirmed, chosen), on_result=done)
 
-    def del_pkg(self):
-        pid = self._pid()
-        if pid is not None and confirm(self, "Eliminar paquete", "Se moverá a la papelera de eREDES.", danger=True,
-                                       ok_text="Eliminar"):
-            if self._try(_lib().delete_package, pid, ok_msg="Paquete eliminado"):
-                self.load_mfrs()
+    def del_pkg(self, pid):
+        if confirm(self, "¿Eliminar este archivo?", "Se mueve a la papelera de eREDES.", danger=True, ok_text="Eliminar"):
+            if self._try(_lib().delete_package, pid, ok_msg="Eliminado"):
+                self.load()
 
-    def edit_meta(self):
-        pid = self._pid()
-        if pid is None:
-            return
+    def edit_meta(self, pid):
         lib = _lib()
         r = lib.package(pid)
-        d = QDialog(self)
-        d.setWindowTitle("Metadatos del paquete")
-        d.setMinimumWidth(460)
-        f = QFormLayout(d)
-        os_ = QComboBox()
+        s = Sheet(self, "Datos del driver", 520)
+        g = Group(footer="El nombre del controlador debe ser exactamente el que muestra el sistema.")
+        os_ = Combo()
         os_.addItems(["windows", "macos", "multiplataforma", "desconocido"])
         os_.setCurrentText(r["os"])
-        arch = QLineEdit(r["arch"])
-        arch.setToolTip("x64, x86, arm64, universal (separadas por coma)")
-        ver = QLineEdit(r["version"])
-        names = QLineEdit(", ".join(json.loads(r["driver_names"] or "[]")))
-        names.setToolTip("Nombre exacto del controlador en el sistema (separados por coma)")
-        f.addRow("Sistema", os_)
-        f.addRow("Arquitectura", arch)
-        f.addRow("Versión", ver)
-        f.addRow("Drivers", names)
-        f.addRow(button("Guardar", "Primary", None, d.accept))
-        if d.exec():
+        arch, ver = field("x64, x86, arm64", r["arch"]), field("1.0", r["version"])
+        names = field("POS-80", ", ".join(json.loads(r["driver_names"] or "[]")))
+        for t, w in (("Sistema", os_), ("Procesador", arch), ("Versión", ver), ("Controlador", names)):
+            g.add(FieldRow(t, w))
+        s.add(g)
+        s.add_button(big_button("Guardar", "Primary", None, s.accept))
+        if s.exec():
             self._try(lambda: lib.update_package_metadata(
                 pid, os_=os_.currentText(), arch=arch.text().strip(), version=ver.text().strip(),
-                driver_names=[x.strip() for x in names.text().split(",") if x.strip()]), ok_msg="Metadatos guardados")
-            self.load_packages()
+                driver_names=[x.strip() for x in names.text().split(",") if x.strip()]), ok_msg="Guardado")
+            self.load()
 
-    def update_pkg(self):
-        pid = self._pid()
-        if pid is None:
-            return
-        f, _ = QFileDialog.getOpenFileName(self, "Nueva versión del paquete")
-        if f and confirm(self, "Actualizar paquete", "La versión actual irá a la papelera de eREDES.",
-                         ok_text="Actualizar"):
-            if self._try(_lib().update_package_file, pid, f, ok_msg="Paquete actualizado"):
-                self.sync()
+    def update_pkg(self, pid):
+        f, _ = QFileDialog.getOpenFileName(self, "Elegir la versión nueva")
+        if f and confirm(self, "Reemplazar archivo", "La versión actual va a la papelera de eREDES.", ok_text="Reemplazar"):
+            if self._try(_lib().update_package_file, pid, f, ok_msg="Reemplazado"):
+                self.sync(quiet=True)
 
-    def verify_one(self):
-        pid = self._pid()
-        if pid is None:
-            return
-
+    def verify_one(self, pid):
         def work(_c):
             lib = _lib()
-            integ = lib.verify_integrity(pid)
-            sig = lib.reverify_signature(pid)
-            return integ, sig
+            return lib.verify_integrity(pid), lib.reverify_signature(pid)
 
         def done(res):
-            integ, sig = res
-            _, st, det = integ[0]
-            info_dialog(self, "Verificación", f"Integridad: {st.upper()} · Firma: {SIG_LABEL.get(sig[0], sig[0])}",
-                        f"{det}\n{sig[1]}", "ok" if st == "ok" else "error")
-            self.load_packages()
+            st, det, sig = res[0][0][1], res[0][0][2], res[1]
+            info_dialog(self, "El archivo está bien" if st == "ok" else "El archivo cambió o falta",
+                        SIG_LABEL.get(sig[0], sig[0]), f"{det}\n{sig[1]}", "ok" if st == "ok" else "error")
+            self.load()
         self.task.run(work, on_result=done)
 
     def verify_all(self):
         def done(res):
             bad = [(r, st, d) for r, st, d in res if st != "ok"]
-            info_dialog(self, "Integridad de la biblioteca",
-                        f"{len(res) - len(bad)} correctos · {len(bad)} con problemas",
+            info_dialog(self, "Todo está bien" if not bad else "Hay archivos con problemas", f"{len(res) - len(bad)} de {len(res)} correctos",
                         "\n".join(f"{r['manufacturer']}/{r['model']}/{r['filename']}: {st} — {d}" for r, st, d in bad),
                         "ok" if not bad else "warning")
         self.task.run(lambda ctx: _lib().verify_integrity(progress=ctx.progress), on_result=done)
@@ -459,9 +261,106 @@ class DriversPage(BasePage):
     def duplicates(self):
         groups = _lib().duplicates()
         if not groups:
-            notify("ok", "Sin duplicados")
+            notify("ok", "No hay repetidos")
             return
-        txt = "\n\n".join("\n".join(f"{r['manufacturer']}/{r['model']}/{r['rel_path']}" for r in g) for g in groups)
-        info_dialog(self, "Archivos duplicados", f"{len(groups)} grupos con el mismo contenido (SHA-256)", txt,
-                    "warning")
+        info_dialog(self, "Archivos repetidos", f"{len(groups)} archivos están más de una vez",
+                    "\n\n".join("\n".join(r["rel_path"] for r in g) for g in groups), "warning")
 
+    # ------------------------------------------------------------ agregar
+    def add_driver(self):
+        k = choose(self, "¿Qué vas a agregar?", [
+            ("Un archivo", "file", "mdi6.file-document", "blue", "INF, EXE, MSI, PKG, PPD, DMG o ZIP"),
+            ("Una carpeta completa", "dir", "mdi6.folder-open", "orange", "Cuando el driver trae varios archivos")])
+        if not k:
+            return
+        src = (QFileDialog.getOpenFileName(self, "Elegir driver", "", FILES)[0] if k == "file" else
+               QFileDialog.getExistingDirectory(self, "Elegir carpeta del driver"))
+        if src:
+            self.import_from(src)
+
+    def import_from(self, src: str):
+        lib = _lib()
+        s = Sheet(self, "¿De qué impresora es?", 500)
+        g = Group(footer="Si la marca o el modelo no están, escríbelos y se crean.")
+        brand, model = Combo(editable=True), Combo(editable=True)
+        mfrs = {m["name"]: m["id"] for m in lib.manufacturers()}
+        brand.addItems(list(mfrs))
+
+        def models():
+            model.clear()
+            mid = mfrs.get(brand.currentText().strip().upper())
+            model.addItems([m["name"] for m in lib.models(mid)] if mid else [])
+        brand.currentTextChanged.connect(lambda _t: models())
+        models()
+        g.add(FieldRow("Marca", brand))
+        g.add(FieldRow("Modelo", model))
+        s.add(g)
+        s.add_button(big_button("Agregar", "Primary", None, s.accept))
+        if not s.exec():
+            return
+        b, m = brand.currentText().strip(), model.currentText().strip() or "OTROS"
+        if not b:
+            notify("warning", "Falta la marca")
+            return
+        try:
+            mid = mfrs.get(b.upper()) or lib.add_manufacturer(b)
+            moid = next((x["id"] for x in lib.models(mid) if x["name"].lower() == m.lower()), None) or lib.add_model(mid, m)
+        except (ValidationError, OSError) as e:
+            info_dialog(self, "No se pudo crear", str(e), kind="error")
+            return
+
+        def work(ctx):
+            li = _lib()
+            made = li.import_into_model(moid, src, ctx.progress)
+            li.sync(ctx.progress)
+            return made
+
+        def done(made):
+            notify("ok", "Agregado", ", ".join(c.name for c in made))
+            bus.data_changed.emit("drivers")
+        self.task.run(work, on_result=done, on_error=lambda e: info_dialog(self, "No se pudo agregar", e, kind="error"))
+
+    # ------------------------------------------------------------ marcas y modelos
+    def brands(self):
+        lib = _lib()
+        k = choose(self, "Marcas", [("Marca nueva", "+", "mdi6.plus", "green"),
+                                    *[(m["name"], m["id"], "mdi6.folder-cog", "teal" if m["n_packages"] else "gray",
+                                       f"{m['n_packages']} archivos") for m in lib.manufacturers()]])
+        if k == "+":
+            n = ask_text(self, "Marca nueva", "Nombre", ok="Crear")
+            if n and self._try(lib.add_manufacturer, n, ok_msg=f"{n.upper()} creada"):
+                self.load()
+        elif k:
+            self._brand(k)
+
+    def _brand(self, mid):
+        lib = _lib()
+        row = lib.db.one("SELECT * FROM manufacturers WHERE id=?", (mid,))
+        k = choose(self, row["name"], [
+            ("Modelo nuevo", ("new", 0), "mdi6.plus", "green"),
+            *[(m["name"], ("model", m["id"], m["name"]), "mdi6.printer", "blue", f"{m['n_packages']} archivos") for m in lib.models(mid)],
+            ("Cambiar nombre de la marca", ("ren", 0), "mdi6.pencil", "indigo"), ("Eliminar la marca", ("del", 0), "mdi6.delete", "red")])
+        if not k:
+            return
+        if k[0] == "new":
+            n = ask_text(self, "Modelo nuevo", "Nombre del modelo", ok="Crear")
+            if n:
+                self._try(lib.add_model, mid, n, ok_msg=f"{n} creado")
+        elif k[0] == "ren":
+            n = ask_text(self, "Cambiar nombre", "Nombre", row["name"])
+            if n:
+                self._try(lib.rename_manufacturer, mid, n, row["notes"], row["limitations"], ok_msg="Guardado")
+        elif k[0] == "del":
+            if confirm(self, f"¿Eliminar {row['name']}?", "Su carpeta va a la papelera de eREDES.", danger=True, ok_text="Eliminar"):
+                self._try(lib.delete_manufacturer, mid, ok_msg="Marca eliminada")
+        else:
+            _t, moid, name = k
+            a = choose(self, name, [("Cambiar nombre", "ren", "mdi6.pencil", "indigo"), ("Eliminar", "del", "mdi6.delete", "red")])
+            if a == "ren":
+                n = ask_text(self, "Cambiar nombre", "Nombre del modelo", name)
+                if n:
+                    self._try(lib.rename_model, moid, n, ok_msg="Guardado")
+            elif a == "del" and confirm(self, f"¿Eliminar {name}?", "Su carpeta va a la papelera de eREDES.", danger=True,
+                                        ok_text="Eliminar"):
+                self._try(lib.delete_model, moid, ok_msg="Modelo eliminado")
+        self.load()

@@ -1,521 +1,352 @@
-"""PC nueva: buscar → identificar → nombrar e instalar las impresoras del local.
-
-Cada fila tiene su botón Instalar: nada se crea sin un nombre escrito por el técnico, y las
-impresoras que ya existen en este equipo no se tocan.
-"""
+"""Instalar impresoras: las busca en la red, dice cuál es cuál y las instala con su nombre."""
 from __future__ import annotations
 
 import ipaddress
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel,
-                               QLineEdit, QMenu, QTableWidget, QTableWidgetItem, QWidget)
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout
 
-from app.core.platform_info import IS_WINDOWS, is_admin
 from app.core.tasks import run_task
 from app.core.validation import ValidationError, parse_target_range
+from app.platform.base import DriverRef
 
-from .. import theme
 from ..bus import bus, notify
-from ..widgets import Card, TaskPanel, button, confirm, info_dialog
+from ..dialogs import auto_driver, need_admin, pick_driver, printer_form, run_test_print
+from ..ios import (AdaptiveBox, Combo, ElideLabel, Group, Notice, Row, big_button, choose, field, hero_button,
+                   mark_invalid, set_prop, squircle)
+from ..widgets import TaskPanel, confirm, info_dialog
 from .base import BasePage
 
-COLS = ["", "Impresora", "Estado", "Nombre", "Controlador", ""]
-C_CHK, C_DEV, C_ST, C_NAME, C_DRV, C_ACT = range(6)
 
-
-def _load_context(ctx):
+def local_network(_ctx=None) -> tuple[str, list[str]]:
+    """(red de esta PC en formato CIDR, nombres de impresoras ya instaladas)."""
     from app.network.interfaces import network_summary
     from app.platform import printer_backend
-    be = printer_backend()
-    ns = network_summary()
+    p = network_summary().primary
+    net = ""
+    if p and p.ipv4:
+        n = ipaddress.IPv4Network(f"{p.ipv4}/24", strict=False)
+        if p.network and ipaddress.IPv4Network(p.network).num_addresses <= 1024:
+            n = ipaddress.IPv4Network(p.network)
+        net = str(n)
     try:
-        drivers = be.list_drivers()
-    except Exception:  # noqa: BLE001
-        drivers = []
-    try:
-        names = [p.name for p in be.list_printers()]
-    except Exception:  # noqa: BLE001
+        names = [x.name for x in printer_backend().list_printers()]
+    except Exception:  # noqa: BLE001 — sin servicio de impresión se puede buscar igual
         names = []
-    return {"ns": ns, "drivers": drivers, "names": names}
+    return net, names
 
 
-class StepPill(QLabel):
-    def __init__(self, n: int, text: str):
-        super().__init__(f"{n}   {text}")
-        self.setAlignment(Qt.AlignCenter)
-        self.setMinimumHeight(40)
-        self.setMinimumWidth(170)
-        self.set_state("pending")
+class PrinterCard(QFrame):
+    """Una impresora encontrada: IP, nombre, controlador e Instalar."""
 
-    def set_state(self, state: str):
-        p = theme.current()
-        if state == "active":
-            css = f"background:{p.primary}; color:white; border:1px solid {p.primary};"
-        elif state == "done":
-            css = f"background:{p.surface2}; color:{p.success}; border:1px solid {p.success};"
+    def __init__(self, page: "SetupPage", c):
+        super().__init__()
+        from app.printers.batch import COMMON_NAMES
+        self.setObjectName("Card")
+        self.page, self.c = page, c
+        self.driver: DriverRef | None = None
+        self.done = bool(c.installed_as)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(16, 14, 16, 16)
+        v.setSpacing(12)
+        h = QHBoxLayout()
+        h.setSpacing(14)
+        self.ic = QLabel()
+        self.ic.setFixedSize(46, 46)
+        self.ic.setPixmap(squircle("mdi6.printer", "gray" if self.done else "green", 46))
+        h.addWidget(self.ic)
+        col = QVBoxLayout()
+        col.setSpacing(1)
+        col.addWidget(ElideLabel(c.ip, "SectionTitle"))
+        self.sub = ElideLabel(c.label + (f" · puerto {c.port}" if c.port != 9100 else ""), "RowSub")
+        col.addWidget(self.sub)
+        self.status = ElideLabel("")
+        col.addWidget(self.status)
+        h.addLayout(col, 1)
+        v.addLayout(h)
+
+        self.name = Combo(editable=True)
+        self.name.addItems(["", *COMMON_NAMES])
+        self.name.setEditText("")
+        self.name.lineEdit().setPlaceholderText("Nombre: COCINA, BARRA…")
+        self.name.setAccessibleName(f"Nombre para {c.ip}")
+        self.name.lineEdit().textChanged.connect(lambda _t: (mark_invalid(self.name, False), page.update_all()))
+        self.name.lineEdit().returnPressed.connect(self.install)
+        self.drv = big_button("Driver automático", "", None, self._driver, "Cambiar el controlador", 44)
+        self.fields = AdaptiveBox(520)
+        self.fields.add(self.name, 3)
+        self.fields.add(self.drv, 2)
+        v.addWidget(self.fields)
+        self.btns = AdaptiveBox(420)
+        self.which = big_button("¿Cuál es?", "", "mdi6.numeric", self.identify,
+                                "Imprime su número de IP en grande para saber cuál es", 48)
+        self.btns.add(self.which, 1)
+        self.go = big_button("Instalar", "Primary", "mdi6.check-bold", self.install, height=48)
+        self.btns.add(self.go, 1)
+        v.addWidget(self.btns)
+        if self.done:
+            self.lock(c.installed_as, f"Ya instalada como {c.installed_as}")
         else:
-            css = f"background:{p.surface2}; color:{p.muted}; border:1px solid {p.border};"
-        self.setStyleSheet(f"QLabel {{ {css} border-radius:20px; font-size:16px; font-weight:600;"
-                           " padding:0 18px; }")
+            self.say("Sin instalar en esta PC", "info")
+
+    def say(self, text: str, tone: str = "muted"):
+        self.status.setText(text)
+        set_prop(self.status, "tone", tone)
+
+    def lock(self, name: str, text: str, tone: str = "ok"):
+        self.done, self.installed = True, name
+        self.fields.hide()
+        self.go.setText(" Imprimir prueba")
+        self.go.setObjectName("")
+        self.go.setIcon(self.which.icon())
+        self.go.style().polish(self.go)
+        self.ic.setPixmap(squircle("mdi6.printer-check", "blue", 46))
+        self.say(text, tone)
+
+    def _driver(self):
+        r = pick_driver(self)
+        if r:
+            self.driver = r[1]
+            self.drv.setText(self.drv.fontMetrics().elidedText(r[0], self.page.ELIDE, 220)
+                             if r[1] else "Driver automático")
+            self.drv.setToolTip(r[0])
+
+    def identify(self):
+        k = choose(self, f"¿Cuál es {self.c.ip}?", [
+            ("Imprimir su número", "id", "mdi6.numeric", "green", f"Sale un papel con el {self.c.last_octet} en grande"),
+            ("Imprimir su configuración", "self", "mdi6.file-document", "indigo",
+             "El autotest de la propia ticketera: IP, Wi-Fi y MAC")])
+        if k == "id":
+            self.page.identify([self])
+        elif k == "self":
+            self.page.self_test(self)
+
+    def install(self):
+        if self.done:
+            run_test_print(self, self.installed, "escpos", self.c.ip, self.c.port)
+        else:
+            self.page.install([self])
+
+    def text(self) -> str:
+        return self.name.currentText().strip()
 
 
 class SetupPage(BasePage):
+    from PySide6.QtCore import Qt as _Qt
+    ELIDE = _Qt.ElideRight
     key = "setup"
-    title = "PC nueva"
+    title = "Instalar impresoras"
+    hint = "Ponles nombre y listo. Cada una saca un papel de prueba."
+    icon = "mdi6.printer-pos"
+    color = "green"
 
     def __init__(self):
         super().__init__()
-        # ---- pasos
-        steps = QHBoxLayout()
-        steps.setSpacing(10)
-        self.pills = [StepPill(1, "Buscar"), StepPill(2, "Identificar"), StepPill(3, "Nombrar e instalar")]
-        for i, pl in enumerate(self.pills):
-            steps.addWidget(pl)
-            if i < 2:
-                arrow = QLabel("›")
-                arrow.setObjectName("Muted")
-                arrow.setStyleSheet("font-size:24px;")
-                steps.addWidget(arrow)
-        steps.addStretch(1)
-        self.root.addLayout(steps)
-
-        # ---- buscar
-        bar = QHBoxLayout()
-        bar.setSpacing(10)
-        lb = QLabel("Red")
-        lb.setObjectName("FormLabel")
-        bar.addWidget(lb)
-        self.net = QLineEdit()
-        self.net.setPlaceholderText("192.168.1.0/24")
-        self.net.setMinimumHeight(46)
-        self.net.setMinimumWidth(230)
-        self.net.returnPressed.connect(self.find)
-        bar.addWidget(self.net)
-        self.find_btn = button("Buscar impresoras", "Primary", "mdi6.printer-search", self.find)
-        self.find_btn.setMinimumHeight(46)
-        bar.addWidget(self.find_btn)
-        bar.addStretch(1)
-        self.root.addLayout(bar)
+        row = AdaptiveBox(480)
+        self.net = field("192.168.1.0/24", "", self.find)
+        self.net.setMinimumHeight(50)
+        self.net.setAccessibleName("Red donde buscar")
+        self.net.setToolTip("Red o rango donde buscar. Por ejemplo 192.168.1.0/24 o 192.168.1.200-250")
+        row.add(self.net, 1)
+        self.find_btn = hero_button("Buscar impresoras", "mdi6.magnify", self.find)
+        row.add(self.find_btn)
+        self.hero.add(row)
         self.task = TaskPanel()
-        self.task.finished.connect(self._idle)
-        self.root.addWidget(self.task)
-
-        # ---- tabla
-        card = Card()
-        head = QHBoxLayout()
-        self.all_chk = QCheckBox("Todas")
-        self.all_chk.clicked.connect(self._toggle_all)
-        head.addWidget(self.all_chk)
-        head.addSpacing(14)
-        self.summary = QLabel("")
-        self.summary.setObjectName("Muted")
-        head.addWidget(self.summary)
-        head.addStretch(1)
-        lbd = QLabel("Controlador para todas")
-        lbd.setObjectName("Muted")
-        head.addWidget(lbd)
-        self.drv_all = QComboBox()
-        self.drv_all.setMinimumWidth(240)
-        self.drv_all.addItem("Cargando…", None)
-        self.drv_all.activated.connect(self._apply_driver_all)
-        head.addWidget(self.drv_all)
-        card.add(head)
-
-        t = QTableWidget(0, len(COLS))
-        t.setHorizontalHeaderLabels(COLS)
-        t.verticalHeader().setVisible(False)
-        t.verticalHeader().setDefaultSectionSize(64)
-        t.setShowGrid(False)
-        t.setAlternatingRowColors(True)
-        t.setSortingEnabled(False)
-        t.setWordWrap(True)
-        t.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        t.setSelectionMode(QAbstractItemView.NoSelection)
-        t.setFocusPolicy(Qt.NoFocus)
-        hh = t.horizontalHeader()
-        hh.setHighlightSections(False)
-        hh.setSectionResizeMode(QHeaderView.Interactive)
-        hh.setSectionResizeMode(C_DEV, QHeaderView.Stretch)
-        hh.setMinimumSectionSize(40)
-        for c, w in ((C_CHK, 44), (C_ST, 180), (C_NAME, 170), (C_DRV, 210), (C_ACT, 262)):
-            t.setColumnWidth(c, w)
-        self.table = t
-        card.add(t, 1)
-        t.hide()
-        self.empty = QLabel("Pulse «Buscar impresoras»")
-        self.empty.setAlignment(Qt.AlignCenter)
-        self.empty.setWordWrap(True)
-        self.empty.setObjectName("Muted")
-        self.empty.setStyleSheet("font-size:20px; padding:30px;")
-        card.add(self.empty, 1)
-        self.root.addWidget(card, 1)
-
-        # ---- acciones en lote (sobre las filas marcadas)
-        acts = QHBoxLayout()
-        acts.setSpacing(10)
-        self.ident_btn = button("Imprimir número", "", "mdi6.numeric", self.identify,
-                                "Imprime en cada impresora marcada su número de IP en grande")
-        self.install_btn = button("Instalar marcadas", "Primary", "mdi6.check-all", self.install_checked,
-                                  "Instala las impresoras marcadas y saca un ticket de prueba en cada una")
-        for b in (self.ident_btn, self.install_btn):
-            b.setMinimumHeight(48)
-            b.setMinimumWidth(b.sizeHint().width() + 30)
-        acts.addWidget(self.ident_btn)
-        acts.addStretch(1)
-        acts.addWidget(self.install_btn)
-        self.root.addLayout(acts)
-
-        self.rows: list[dict] = []
-        self.drivers = []
+        self.task.finished.connect(self.update_all)
+        self.add(self.task)
+        self.note = Notice()
+        self.note.hide()
+        self.add(self.note)
+        self.all_box = AdaptiveBox(520)
+        self.id_all = big_button("Imprimir número en todas", "", "mdi6.numeric", lambda: self.identify(self.pending()),
+                                 "Cada impresora saca un papel con su IP para saber cuál es cuál")
+        self.in_all = big_button("Instalar todas", "Primary", "mdi6.check-bold", lambda: self.install(self.named()))
+        self.all_box.add(self.id_all, 1)
+        self.all_box.add(self.in_all, 1)
+        self.all_box.hide()
+        self.add(self.all_box)
+        self.list = QVBoxLayout()
+        self.list.setSpacing(14)
+        self.add(self.list)
+        g = Group("¿No aparece?")
+        g.add(Row("Tiene otra IP", "Viene de fábrica o de otro local", "mdi6.swap-horizontal-bold", "indigo",
+                  on_click=lambda: bus.navigate.emit("recovery")))
+        g.add(Row("Agregar a mano", "Escribir la IP yo mismo", "mdi6.plus", "blue", on_click=lambda: printer_form(self)))
+        self.add(g)
+        self.end()
+        self.cards: list[PrinterCard] = []
         self.existing: list[str] = []
-        self.ns = None
-        self._set_step(0)
-        self._update_buttons()
-        bus.theme_changed.connect(lambda _t: self._set_step(self._step))
+        self.update_all()
 
-    # ------------------------------------------------------------ estado general
     def first_show(self):
-        run_task(_load_context, on_result=self._context, on_error=lambda m: notify("error", "PC nueva", m))
+        """Empieza a buscar apenas se abre: es lo que siempre se quiere hacer aquí."""
+        def ready(r):
+            net, self.existing = r
+            if net and not self.net.text().strip():
+                self.net.setText(net)
+                self.find()
+            elif not net:
+                self._note("Esta PC no tiene red", "Conecta el cable o el Wi-Fi y vuelve a buscar.", "warn")
+        run_task(local_network, on_result=ready, on_error=lambda m: self._note("No se pudo leer la red", m, "bad"))
 
-    def _context(self, data):
-        self.ns = data["ns"]
-        self.drivers = data["drivers"]
-        self.existing = data["names"]
-        p = self.ns.primary if self.ns else None
-        if p and p.ipv4 and not self.net.text().strip():
-            net = ipaddress.IPv4Network(f"{p.ipv4}/24", strict=False)
-            if p.network and ipaddress.IPv4Network(p.network).num_addresses <= 1024:
-                net = ipaddress.IPv4Network(p.network)
-            self.net.setText(str(net))
-        self.drv_all.clear()
-        self.drv_all.addItem("Automático", None)
-        for d in self.drivers:
-            self.drv_all.addItem(d.name, d)
-        for r in self.rows:
-            if not r["locked"]:
-                self._fill_driver_combo(r)
+    def _note(self, t, d="", tone="info"):
+        self.note.set(t, d, tone)
+        self.note.show()
 
-    def _set_step(self, i: int):
-        self._step = i
-        for k, pl in enumerate(self.pills):
-            pl.set_state("done" if k < i else ("active" if k == i else "pending"))
+    # ------------------------------------------------------------ estado
+    def pending(self) -> list[PrinterCard]:
+        return [c for c in self.cards if not c.done]
 
-    def _idle(self):
-        self.find_btn.setEnabled(True)
-        self._update_buttons()
+    def named(self) -> list[PrinterCard]:
+        return [c for c in self.pending() if c.text()]
 
-    def _open_rows(self) -> list[dict]:
-        return [r for r in self.rows if not r["locked"]]
-
-    def _checked(self) -> list[dict]:
-        return [r for r in self._open_rows() if r["chk"].isChecked()]
-
-    def _update_buttons(self):
-        n = len(self._checked())
-        busy = self.task.busy
-        self.ident_btn.setEnabled(n > 0 and not busy)
-        self.install_btn.setEnabled(n > 0 and not busy)
-        self.install_btn.setText(f"Instalar marcadas ({n})" if n else "Instalar marcadas")
-        for r in self.rows:
-            if not r["locked"]:
-                r["install"].setEnabled(not busy)
-            r["test"].setEnabled(not busy)
-        opens = self._open_rows()
-        self.all_chk.setEnabled(bool(opens))
-        self.all_chk.setChecked(bool(opens) and n == len(opens))
-
-    def _toggle_all(self, on: bool):
-        for r in self._open_rows():
-            r["chk"].setChecked(on)
-        self._update_buttons()
-
-    def _busy_msg(self) -> bool:
-        if self.task.busy:
-            notify("info", "Espere a que termine la operación en curso")
-            return True
-        return False
+    def update_all(self):
+        busy, pend, named = self.task.busy, self.pending(), self.named()
+        self.find_btn.setEnabled(not busy)
+        self.all_box.setVisible(len(pend) > 1)
+        self.id_all.setEnabled(not busy)
+        self.in_all.setEnabled(not busy and bool(named))
+        self.in_all.setText(f" Instalar {len(named)}" if len(named) > 1 else " Instalar las que tengan nombre")
+        for c in self.cards:
+            for b in (c.which, c.go):
+                b.setEnabled(not busy)
 
     # ------------------------------------------------------------ 1. buscar
     def find(self):
-        txt = self.net.text().strip() or self.net.placeholderText()
+        if self.task.busy:
+            return
         try:
-            targets = parse_target_range(txt)
+            targets = parse_target_range(self.net.text().strip() or self.net.placeholderText())
         except ValidationError as e:
-            notify("error", "Red inválida", str(e))
+            notify("error", "Esa red no es válida", str(e))
             return
         from app.printers.batch import find_printers
-        self.find_btn.setEnabled(False)
-        self.summary.setText("")
-        self.task.run(find_printers, targets, on_result=self._found)
+        self.note.hide()
+        self.task.run(find_printers, targets, on_result=self._found,
+                      on_error=lambda m: self._note("No se pudo buscar", m, "bad"))
+        self.update_all()
 
     def _found(self, res):
-        self.table.setRowCount(0)
-        self.rows = []
-        printers = res["printers"]
-        for c in printers:
-            self._add_row(c)
-        self.empty.setVisible(not printers)
-        self.table.setVisible(bool(printers))
-        self.empty.setText("No se encontraron impresoras en esta red. Revise que estén encendidas y "
-                           "con cable." if not printers else "")
-        new = sum(1 for c in printers if not c.installed_as)
-        self.summary.setText(f"{len(printers)} impresoras · {new} sin instalar · {res['alive']} equipos en la red")
-        if printers:
-            self._set_step(1)
-            notify("ok", f"{len(printers)} impresoras encontradas",
-                   "Use «Prueba» para saber cuál es cuál, escriba el nombre y pulse Instalar")
-        self._update_buttons()
-
-    def _add_row(self, c):
-        from app.printers.batch import COMMON_NAMES
-        pal = theme.current()
-        t = self.table
-        r = t.rowCount()
-        t.insertRow(r)
-
-        chk = QCheckBox()
-        chk.stateChanged.connect(lambda _s: self._update_buttons())
-        holder = QWidget()
-        hl = QHBoxLayout(holder)
-        hl.setContentsMargins(0, 0, 0, 0)
-        hl.setAlignment(Qt.AlignCenter)
-        hl.addWidget(chk)
-        t.setCellWidget(r, C_CHK, holder)
-
-        dev = QLabel(f"<span style='font-size:17px; font-weight:700'>{c.ip}</span><br>"
-                     f"<span style='color:{pal.muted}'>{c.label}"
-                     + (f" · puerto {c.port}" if c.port != 9100 else "") + "</span>")
-        dev.setContentsMargins(6, 0, 6, 0)
-        dev.setToolTip("\n".join(x for x in (c.vendor, c.model, c.hostname, c.mac) if x))
-        t.setCellWidget(r, C_DEV, dev)
-        st = QTableWidgetItem("")
-        t.setItem(r, C_ST, st)
-
-        name = QComboBox()
-        name.setEditable(True)
-        name.addItems([""] + COMMON_NAMES)
-        name.setCurrentIndex(0)
-        name.lineEdit().setPlaceholderText("Nombre")
-        name.setMinimumHeight(40)
-        t.setCellWidget(r, C_NAME, self._pad(name))
-        drv = QComboBox()
-        drv.setMinimumHeight(40)
-        t.setCellWidget(r, C_DRV, self._pad(drv))
-
-        act = QWidget()
-        al = QHBoxLayout(act)
-        al.setContentsMargins(6, 0, 6, 0)
-        al.setSpacing(8)
-        test = button("Prueba", "", "mdi6.printer-eye", None, "Identificar la impresora o imprimir su autotest")
-        menu = QMenu(test)
-        menu.addAction("Imprimir número de IP", lambda: self._identify_rows([row]))
-        menu.addAction("Autotest de la ticketera (su configuración)", lambda: self._self_test(row))
-        test.clicked.connect(lambda: menu.exec(test.mapToGlobal(test.rect().bottomLeft())))
-        install = button("Instalar", "Primary", "mdi6.check", lambda: self._install_rows([row]))
-        for b in (test, install):
-            b.setMinimumHeight(40)
-        install.setMinimumWidth(install.fontMetrics().horizontalAdvance("Instalada") + 56)
-        al.addWidget(test)
-        al.addWidget(install)
-        t.setCellWidget(r, C_ACT, act)
-
-        row = {"c": c, "chk": chk, "name": name, "drv": drv, "status": st, "test": test, "install": install,
-               "locked": False}
-        self.rows.append(row)
-        self._fill_driver_combo(row)
-        name.lineEdit().textChanged.connect(lambda _t: self._mark_name(row, False))
-        name.lineEdit().returnPressed.connect(lambda: self._install_rows([row]))
-        if c.installed_as:
-            self._lock(row, c.installed_as, f"Ya instalada · {c.installed_as}", pal.primary)
+        for c in self.cards:
+            self.list.removeWidget(c)
+            c.hide()
+            c.deleteLater()
+        self.cards = [PrinterCard(self, c) for c in res["printers"]]
+        self.cards.sort(key=lambda c: c.done)          # primero las que faltan instalar
+        for c in self.cards:
+            self.list.addWidget(c)
+        n, new = len(self.cards), len(self.pending())
+        if not n:
+            self._note("No encontré impresoras", f"Hay {res['alive']} equipos en la red, pero ninguno es impresora. "
+                       "Revisa que estén prendidas y con cable.", "warn")
+        elif not new:
+            self._note("Todo listo", "Todas las impresoras de la red ya están en esta PC.", "ok")
         else:
-            self._status(row, "Nueva", pal.success)
-
-    @staticmethod
-    def _pad(w: QWidget) -> QWidget:
-        box = QWidget()
-        lay = QHBoxLayout(box)
-        lay.setContentsMargins(4, 0, 4, 0)
-        lay.addWidget(w)
-        return box
-
-    def _lock(self, row, name: str, status: str, color: str):
-        """Fila terminada o que ya existía: no se puede volver a tocar desde aquí."""
-        row["locked"] = True
-        row["chk"].setChecked(False)
-        row["chk"].setEnabled(False)
-        row["name"].setEditText(name)
-        row["name"].setEnabled(False)
-        row["drv"].setEnabled(False)
-        row["install"].setEnabled(False)
-        row["install"].setText("Instalada")
-        self._status(row, status, color)
-
-    def _mark_name(self, row, bad: bool):
-        le = row["name"].lineEdit()
-        le.setProperty("invalid", bad)
-        row["name"].setProperty("invalid", bad)
-        for w in (le, row["name"]):
-            w.style().unpolish(w)
-            w.style().polish(w)
-
-    def _fill_driver_combo(self, row):
-        from app.printers.batch import default_driver
-        cb = row["drv"]
-        cb.clear()
-        if not self.drivers:
-            cb.addItem("Cargando…", None)
-            return
-        for d in self.drivers:
-            cb.addItem(d.name, d)
-            cb.setItemData(cb.count() - 1, d.name, Qt.ToolTipRole)
-        best = default_driver(self.drivers, row["c"].vendor, row["c"].model)
-        if best is not None:
-            cb.setCurrentIndex(self.drivers.index(best))
-
-    def _apply_driver_all(self, _i: int):
-        d = self.drv_all.currentData()
-        for r in self._open_rows():
-            if d is None:
-                self._fill_driver_combo(r)
-            else:
-                r["drv"].setCurrentIndex(self.drivers.index(d))
-
-    def _status(self, row, text: str, color: str | None = None):
-        it = row["status"]
-        it.setText(text)
-        it.setToolTip(text)
-        if color:
-            it.setForeground(QColor(color))
-            f = it.font()
-            f.setBold(True)
-            it.setFont(f)
+            self._note(f"Encontré {n} impresora{'s' * (n > 1)}",
+                       "¿No sabes cuál es cuál? Pulsa «¿Cuál es?» y pregunta qué número salió en cada una.", "info")
+        self.update_all()
 
     # ------------------------------------------------------------ 2. identificar
-    def identify(self):
-        self._identify_rows(self._checked())
-
-    def _identify_rows(self, rows):
-        if not rows or self._busy_msg():
+    def identify(self, cards):
+        if not cards or self.task.busy:
             return
         from app.printers.batch import identify
-        pal = theme.current()
-        by_ip = {r["c"].ip: r for r in rows}
+        by = {c.c.ip: c for c in cards}
 
         def done(results):
             ok = 0
             for ip, good, msg in results:
-                r = by_ip.get(ip)
-                if not r:
-                    continue
-                if good:
-                    ok += 1
-                    if not r["locked"]:
-                        self._status(r, f"Número {r['c'].last_octet} impreso", pal.success)
-                else:
-                    self._status(r, f"No imprimió: {msg}", pal.danger)
-            if self._step < 2:
-                self._set_step(2)
-            notify("ok" if ok == len(results) else "warning", f"Número impreso en {ok} de {len(results)}",
-                   "Pregunte qué número salió en cada impresora y escriba su nombre")
-            first = next((r for r in rows if not r["locked"] and not r["name"].currentText().strip()), None)
-            if first:
-                first["name"].setFocus()
-        self.task.run(identify, [(r["c"].ip, r["c"].port) for r in rows], on_result=done)
-        self._update_buttons()
+                ok += good
+                by[ip].say(f"Salió el número {by[ip].c.last_octet}" if good else f"No imprimió: {msg}", "ok" if good else "bad")
+            if ok:
+                notify("ok", "Pregunta qué número salió", "Escribe el nombre en la impresora de ese número")
+            else:
+                notify("error", "No imprimió", results[0][2])
+        self.task.run(identify, [(c.c.ip, c.c.port) for c in cards], on_result=done)
+        self.update_all()
 
-    def _self_test(self, row):
-        if self._busy_msg():
+    def self_test(self, card):
+        if self.task.busy:
             return
         from app.printers.batch import self_test
-        pal = theme.current()
 
-        def done(res):
-            ok, msg = res
-            if ok:
-                if not row["locked"]:
-                    self._status(row, "Autotest enviado", pal.success)
-                notify("ok", f"Autotest enviado a {row['c'].ip}",
-                       "Sale la hoja de configuración de la ticketera (IP de LAN y Wi-Fi según modelo). "
-                       "Si no sale nada: apáguela y enciéndala manteniendo FEED.")
+        def done(r):
+            if r[0]:
+                card.say("Autotest enviado", "ok")
+                notify("info", "Debe salir su hoja de configuración",
+                       "Si no sale: apágala y préndela manteniendo el botón FEED")
             else:
-                self._status(row, f"Autotest: {msg}", pal.danger)
-        self.task.run(self_test, row["c"].ip, row["c"].port, on_result=done, cancellable=False)
-        self._update_buttons()
+                card.say(r[1], "bad")
+        self.task.run(self_test, card.c.ip, card.c.port, on_result=done, cancellable=False)
+        self.update_all()
 
     # ------------------------------------------------------------ 3. instalar
-    def install_checked(self):
-        self._install_rows(self._checked())
-
-    def _install_rows(self, rows):
-        rows = [r for r in rows if not r["locked"]]
-        if not rows or self._busy_msg():
+    def install(self, cards, confirmed: bool = False):
+        if not cards or self.task.busy:
             return
-        if IS_WINDOWS and not is_admin():
-            info_dialog(self, "Hace falta administrador",
-                        "Pulse «Reiniciar como administrador» (arriba a la derecha) y vuelva a intentarlo.",
-                        kind="warning")
-            return
-        from app.printers.batch import InstallJob, check_names, clean_name, driver_ref
-        jobs, unnamed = [], []
-        for r in rows:
-            raw = r["name"].currentText().strip()
-            if not raw:
-                unnamed.append(r)
-                self._mark_name(r, True)
-                continue
-            d = r["drv"].currentData()
-            if d is None:
-                notify("error", "Falta el controlador", r["c"].ip)
+        from app.printers.batch import InstallJob, check_names, clean_name, install_batch
+        for c in cards:
+            if not c.text():
+                mark_invalid(c.name, True)
+                c.name.setFocus()
+                notify("warning", "Ponle un nombre primero", f"A la impresora {c.c.ip}")
                 return
-            jobs.append(InstallJob(clean_name(raw), driver_ref(d), r["c"].ip, r["c"].port))
-        if unnamed:
-            unnamed[0]["name"].setFocus()
-            notify("warning", "Escriba el nombre", "Ponga un nombre a " +
-                   ", ".join(r["c"].ip for r in unnamed) + " antes de instalar")
-            return
-        errs = check_names([j.name for j in jobs], self.existing)
+        names = [clean_name(c.text()) for c in cards]
+        errs = check_names(names, self.existing)
         if errs:
-            info_dialog(self, "Revise los nombres", "\n".join(errs), kind="error")
+            info_dialog(self, "Revisa los nombres", "\n".join(errs), kind="warning")
             return
-        if len(jobs) > 1:
-            listing = "<br>".join(f"<b>{j.name}</b> → {j.ip}" for j in jobs)
-            if not confirm(self, f"Instalar {len(jobs)} impresoras",
-                           f"{listing}<br><br>Cada una sacará un ticket de prueba con su nombre.",
-                           ok_text=f"Instalar {len(jobs)}"):
-                return
-        from app.printers.batch import install_batch
-        pal = theme.current()
-        by_ip = {r["c"].ip: r for r in rows}
-        for r in rows:
-            self._status(r, "Instalando…" if len(rows) == 1 else "En cola…", pal.muted)
+        if need_admin(self):
+            return
+        if len(cards) > 1 and not confirmed and not confirm(
+                self, f"Instalar {len(cards)} impresoras", "<br>".join(f"<b>{n}</b> · {c.c.ip}" for n, c in zip(names, cards)),
+                ok_text="Instalar"):
+            return
+        by = {c.c.ip: c for c in cards}
+        for c in cards:
+            c.say("Instalando…", "info")
+        info = [(n, c.driver, c.c) for n, c in zip(names, cards)]
+
+        def work(ctx):
+            jobs = []
+            for n, drv, cand in info:
+                d = drv or auto_driver(cand.vendor, cand.model)
+                if d is None:
+                    raise RuntimeError("No hay ningún controlador disponible. Agrega uno en Drivers.")
+                jobs.append(InstallJob(n, d, cand.ip, cand.port))
+            return install_batch(ctx, jobs, confirmed=confirmed)
 
         def partial(item):
-            _i, o = item
-            r = by_ip.get(o.ip)
-            if not r:
-                return
-            if o.created:
-                self._lock(r, o.name, "✓ " + o.message, pal.success if o.printed else pal.warning)
-            else:
-                self._status(r, "✗ " + o.message, pal.danger)
+            o = item[1]
+            c = by.get(o.ip)
+            if c and o.created:
+                c.lock(o.name, f"{o.name} instalada" + (" · prueba enviada" if o.printed else " · la prueba no salió"),
+                       "ok" if o.printed else "warn")
+            elif c:
+                c.say(o.message, "bad")
 
         def done(results):
-            created = [o for o in results if o.created]
-            self.existing += [o.name for o in created]
-            bus.data_changed.emit("printers")
-            bus.data_changed.emit("history")
-            if created and len(created) == len(results):
-                if not self._open_rows():
-                    self._set_step(3)
-                notify("ok", ", ".join(o.name for o in created) + (" instalada" if len(created) == 1
-                                                                    else " instaladas"),
-                       "Confirme que salió el ticket de prueba")
-            else:
-                bad = [o for o in results if not o.created]
-                info_dialog(self, f"{len(created)} de {len(results)} instaladas",
-                            "No se pudo instalar:",
-                            "\n".join(f"{o.name} ({o.ip}): {o.message}" for o in bad), "warning")
-        self.task.run(install_batch, jobs, on_partial=partial, on_result=done)
-        self._update_buttons()
+            made = [o for o in results if o.created]
+            bad = [o for o in results if not o.created]
+            self.existing += [o.name for o in made]
+            if made:
+                bus.data_changed.emit("printers")
+            unsigned = [by[o.ip] for o in bad if "confirmación del técnico" in o.message]
+            if unsigned and not confirmed:
+                from PySide6.QtCore import QTimer
+                QTimer.singleShot(40, lambda: confirm(
+                    self, "Driver sin firma", "Este driver no tiene firma digital verificada.", unsigned and bad[0].message,
+                    danger=True, ok_text="Instalar igual", require_check="Confío en el origen de este driver")
+                    and self.install(unsigned, True))
+                return
+            if bad:
+                info_dialog(self, "No se pudo instalar", "\n".join(f"{o.name}: {o.message}" for o in bad), kind="error")
+            elif made:
+                notify("ok", ", ".join(o.name for o in made) + (" instalada" if len(made) == 1 else " instaladas"),
+                       "Confirma que salió el papel de prueba")
+
+        def err(m):
+            for c in cards:
+                c.say("No se instaló", "bad")
+            info_dialog(self, "No se pudo instalar", m, kind="error")
+        self.task.run(work, on_partial=partial, on_result=done, on_error=err)
+        self.update_all()

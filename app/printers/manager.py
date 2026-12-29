@@ -180,7 +180,12 @@ class PrinterManager:
             self._upsert_from_system(name, ip=ip, port=port)
         return self._log("Cambiar IP/puerto", name, r)
 
-    def change_driver(self, name: str, driver: DriverRef) -> OpResult:
+    def change_driver(self, name: str, driver: DriverRef, confirmed: bool = False) -> OpResult:
+        if driver.package_id and driver.kind == "installed" and os_key() == "windows" \
+                and driver.ref not in {d.name for d in self.backend.list_drivers() if d.kind == "installed"}:
+            r = installers.install_package(self.lib, driver.package_id, confirmed=confirmed, driver_names=[driver.ref])
+            if not r.ok:
+                return r
         if driver.package_id and driver.kind == "ppd_file":
             pc = installers.precheck(self.lib, driver.package_id)
             if not pc.ok:

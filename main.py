@@ -97,10 +97,12 @@ def main() -> int:
         w.navigate(args.page)
     if args.screenshot and __import__("os").environ.get("EREDES_SNAP_ALL"):
         # (pruebas) captura de todas las pantallas en grande (maximizada) y en el tamaño mínimo
+        from PySide6.QtCore import QSize
+
         from app.ui.main_window import PAGES
-        keys = [k for _s, items in PAGES for k, _t, _m in items]
+        keys = list(PAGES)
         base = args.screenshot.rsplit(".", 1)[0]
-        jobs = [(k, "max") for k in keys] + [(k, "min") for k in keys]
+        jobs = [(k, z) for z in ("max", "mid", "min") for k in keys]
 
         def snap_all(i=0):
             if i >= len(jobs):
@@ -111,7 +113,7 @@ def main() -> int:
                 w.showMaximized()
             else:
                 w.showNormal()
-                w.resize(w.minimumSize())
+                w.resize(w.minimumSize() if size == "min" else QSize(1000, 700))
             w.navigate(key)
             QTimer.singleShot(1500, lambda: (w.grab().save(f"{base}_{size}_{key}.png"), snap_all(i + 1)))
         QTimer.singleShot(int(__import__("os").environ.get("EREDES_SNAP_DELAY", "6000")), snap_all)

@@ -1,44 +1,65 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFormLayout, QFrame, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
-
-def form_layout() -> QFormLayout:
-    """Formulario cuyos campos crecen con la ventana (en macOS Qt los deja en su tamaño mínimo)."""
-    f = QFormLayout()
-    f.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
-    f.setVerticalSpacing(10)
-    f.setHorizontalSpacing(14)
-    return f
+from ..ios import Hero
 
 
 class BasePage(QWidget):
-    """Página con desplazamiento: si la ventana es más chica que el contenido aparece una barra de
-    desplazamiento en lugar de aplastar o encimar los controles; si es más grande, todo se estira."""
+    """Pantalla con desplazamiento vertical y contenido centrado.
+
+    El contenido ocupa todo el ancho en ventanas chicas y se detiene en `max_width` en las grandes, para que
+    las filas no se estiren sin sentido. Nunca hay que desplazarse hacia los lados.
+    """
     key = ""
     title = ""
-    subtitle = ""
+    hint = ""
+    icon = "mdi6.printer"
+    color = "blue"
+    max_width = 900
 
-    def __init__(self):
+    def __init__(self, hero: bool = True):
         super().__init__()
+        self.setObjectName("PageRoot")
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
         self.scroll = QScrollArea()
-        self.scroll.setObjectName("PageScroll")
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setFocusPolicy(Qt.NoFocus)
         self.content = QWidget()
         self.content.setObjectName("PageRoot")
-        self.root = QVBoxLayout(self.content)
-        self.root.setContentsMargins(24, 18, 24, 18)
-        self.root.setSpacing(14)
+        h = QHBoxLayout(self.content)
+        h.setContentsMargins(16, 4, 16, 28)
+        h.setSpacing(0)
+        self.column = QWidget()
+        self.column.setMaximumWidth(self.max_width)
+        self.root = QVBoxLayout(self.column)
+        self.root.setContentsMargins(0, 0, 0, 0)
+        self.root.setSpacing(20)
+        h.addStretch(1)
+        h.addWidget(self.column, 1000)
+        h.addStretch(1)
         self.scroll.setWidget(self.content)
         outer.addWidget(self.scroll)
-        self.setObjectName("PageRoot")
         self._shown_once = False
+        self.hero = None
+        if hero:
+            self.hero = Hero(self.icon, self.color, self.title, self.hint)
+            self.root.addWidget(self.hero)
+
+    def add(self, w, stretch: int = 0):
+        if isinstance(w, QWidget):
+            self.root.addWidget(w, stretch)
+        else:
+            self.root.addLayout(w, stretch)
+        return w
+
+    def end(self):
+        """Empuja el contenido hacia arriba cuando sobra alto."""
+        self.root.addStretch(1)
 
     def on_show(self) -> None:
         """Se llama cada vez que la página se hace visible."""

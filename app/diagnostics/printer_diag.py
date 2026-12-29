@@ -46,12 +46,12 @@ def diagnose(ctx, ip: str, port: int = 9100, queue_name: str | None = None, use_
     backend = printer_backend()
 
     # Conectividad
-    ctx.progress(5, "Ping…")
+    ctx.progress(5, "¿Responde en la red?")
     alive, rtt = probes.ping(ip, 1200)
     checks.append(Check("Red", "Ping ICMP", OK if alive else INDETERMINADO,
                         f"{rtt:.1f} ms" if alive and rtt else ("Responde" if alive else
                                                                "Sin respuesta (algunas impresoras bloquean ICMP)")))
-    ctx.progress(15, f"TCP {port}…")
+    ctx.progress(15, "¿Acepta impresiones?")
     state, trt = probes.tcp_probe(ip, port, 2.5)
     tcp_ok = state == "open"
     checks.append(Check("Red", f"Puerto TCP {port}", OK if tcp_ok else DESCONECTADO,
@@ -63,7 +63,7 @@ def diagnose(ctx, ip: str, port: int = 9100, queue_name: str | None = None, use_
         checks.append(Check("Red", "MAC (ARP)", OK, f"{arp} · {vendor(arp) or 'fabricante desconocido'}"))
 
     # Sistema operativo / cola
-    ctx.progress(30, "Servicio de impresión…")
+    ctx.progress(30, "Revisando esta PC…")
     sp = backend.spooler_status()
     checks.append(Check("Sistema", "Servicio de impresión", OK if sp.ok else ERROR, sp.message))
     if queue_name:
@@ -89,7 +89,7 @@ def diagnose(ctx, ip: str, port: int = 9100, queue_name: str | None = None, use_
                                     f"{len(jobs)} en cola" + (f", {len(stuck)} con error" if stuck else "")))
 
     # ESC/POS
-    ctx.progress(50, "Estado ESC/POS…")
+    ctx.progress(50, "Preguntando por papel, tapa y cortador…")
     if use_escpos and tcp_ok:
         st = escpos.query_status(ip, port)
         if not st.responded:
@@ -121,7 +121,7 @@ def diagnose(ctx, ip: str, port: int = 9100, queue_name: str | None = None, use_
                             "No se puede consultar: sin conexión TCP"))
 
     # SNMP
-    ctx.progress(75, "SNMP…")
+    ctx.progress(75, "Últimas comprobaciones…")
     if use_snmp:
         try:
             v = snmp.snmp_get(ip, [snmp.OID_SYS_DESCR, snmp.OID_HR_PRINTER_STATUS, snmp.OID_HR_PRINTER_ERROR],

@@ -172,14 +172,14 @@ def scan(ctx, targets: list[str], ports: list[int] | None = None, identify: bool
     total = len(targets)
 
     # Fase 1: ICMP (socket nativo: un solo socket para toda la red)
-    ctx.progress(2, f"Ping ICMP a {total} direcciones…")
+    ctx.progress(2, f"Buscando equipos en {total} IP" + "s" * (total != 1) + "…")
     alive_map = probes.ping_sweep(targets, ping_to, retries=1, workers=workers)
     for ip, rtt in alive_map.items():
         if ip in results:
             results[ip].alive = True
             results[ip].methods.append("ICMP")
             results[ip].rtt_ms = rtt
-    ctx.progress(35, f"{len(alive_map)} responden al ping")
+    ctx.progress(35, f"{len(alive_map)} equipos responden")
     if ctx.cancelled:
         return _finish(results, targets, ports, t0, cancelled=True)
 
@@ -198,7 +198,7 @@ def scan(ctx, targets: list[str], ports: list[int] | None = None, identify: bool
     for ip, h in results.items():
         plist = sorted(set(tcp_ports) | set(IDENT_PORTS)) if h.alive else [p for p in tcp_ports if p in KEY_PORTS]
         jobs.extend((ip, p) for p in plist)
-    ctx.progress(36, f"Comprobando {len(jobs)} puertos TCP…")
+    ctx.progress(36, "Viendo qué es cada uno…")
     done = 0
     with cf.ThreadPoolExecutor(max_workers=min(160, workers * 2)) as ex:
         futs = {ex.submit(probes.tcp_probe, ip, p, tcp_to): (ip, p) for ip, p in jobs}
@@ -222,7 +222,7 @@ def scan(ctx, targets: list[str], ports: list[int] | None = None, identify: bool
                 (h.open_ports if state == "open" else h.closed_ports).append(p)
             done += 1
             if done % 40 == 0:
-                ctx.progress(36 + int(done * 34 / max(1, len(jobs))), f"TCP {done}/{len(jobs)}")
+                ctx.progress(36 + int(done * 34 / max(1, len(jobs))), "Viendo qué es cada uno…")
     if ctx.cancelled:
         return _finish(results, targets, ports, t0, cancelled=True)
 
@@ -272,7 +272,7 @@ def scan(ctx, targets: list[str], ports: list[int] | None = None, identify: bool
         with cf.ThreadPoolExecutor(max_workers=32) as ex:
             for _ in ex.map(ident, alive_hosts):
                 done += 1
-                ctx.progress(72 + int(done * 26 / len(alive_hosts)), f"Identificados {done}/{len(alive_hosts)}")
+                ctx.progress(72 + int(done * 26 / len(alive_hosts)), f"Identificados {done} de {len(alive_hosts)}")
                 if ctx.cancelled:
                     break
 

@@ -1,9 +1,11 @@
 """Regresión: ordenar tablas con varias filas no debe cerrar la app (fallo de ERMA.V1.0.1)."""
 import os
+import sys
 
 import pytest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if sys.platform != "win32":
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 @pytest.fixture(scope="module")

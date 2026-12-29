@@ -208,7 +208,7 @@ class InstallOutcome:
     message: str
 
 
-def install_batch(ctx, jobs: list[InstallJob], test: bool = True) -> list[InstallOutcome]:
+def install_batch(ctx, jobs: list[InstallJob], test: bool = True, confirmed: bool = False) -> list[InstallOutcome]:
     """Crea todas las impresoras y envía un ticket de prueba a cada una.
 
     ctx.emit((indice, InstallOutcome)) al terminar cada impresora.
@@ -221,7 +221,8 @@ def install_batch(ctx, jobs: list[InstallJob], test: bool = True) -> list[Instal
         ctx.check()
         lo, hi = i * 100 / n, (i + 1) * 100 / n
         ctx.progress(int(lo), f"{j.name}: instalando ({i + 1}/{len(jobs)})…")
-        r = m.create(_sub(ctx, lo, lo + (hi - lo) * 0.7), j.name, j.driver, j.ip, j.port)
+        r = m.create(_sub(ctx, lo, lo + (hi - lo) * 0.7), j.name, j.driver, j.ip, j.port,
+                     confirmed_install=confirmed)
         if not r.ok:
             o = InstallOutcome(j.name, j.ip, False, False, r.message)
         elif not test:

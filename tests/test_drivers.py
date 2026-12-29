@@ -298,3 +298,26 @@ def test_lan_tool_really_opens_on_windows(lib):
                          capture_output=True, text=True).stdout
     subprocess.run(["taskkill", "/F", "/IM", "LAN Port Setting Tool.exe"], capture_output=True)
     assert "LAN Port Setting Tool.exe" in out, out
+
+
+def test_brand_drivers_are_bundled():
+    """Los drivers de cada marca que instala el equipo viajan dentro de la app."""
+    from app.core import paths
+    base = paths.bundled_drivers_dir()
+    for rel in ("BIENEX/POS-80/POS-80-Series.exe", "XPRINTER/XP-80/XP80 Driver Setup V7.77.exe", "CBX/POS89E/SP-DRV2155Win.exe"):
+        info = analyzers.analyze(base / rel)
+        assert info.pkg_type == "EXE" and info.os == "windows" and "x64" in info.arch, rel
+
+
+def test_advice_in_plain_words():
+    from app.diagnostics.advice import advise, advise_net
+    from app.diagnostics.connectivity import ConnCheck
+    from app.diagnostics.printer_diag import Check
+    off = advise([Check("Red", "Ping ICMP", "INDETERMINADO"), Check("Red", "Puerto TCP 9100", "DESCONECTADO")])
+    assert off.tone == "bad" and "conexión" in off.title and off.problems[0].fix == "find"
+    paper = advise([Check("Red", "Puerto TCP 9100", "OK"), Check("Impresora (ESC/POS)", "En línea", "ERROR"),
+                    Check("Impresora (ESC/POS)", "Papel", "ERROR")])
+    assert [p.title for p in paper.problems] == ["No tiene papel"]
+    assert advise([Check("Red", "Puerto TCP 9100", "OK")]).tone == "ok"
+    net = [ConnCheck("Ping al gateway", True, ""), ConnCheck("Resolución DNS", False, ""), ConnCheck("Conexión externa (x)", False, "")]
+    assert "router responde" in advise_net(net).title

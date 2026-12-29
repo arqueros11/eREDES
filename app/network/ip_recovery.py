@@ -223,3 +223,26 @@ def verify_new_ip(ip: str, port: int = 9100) -> OpResult:
         get_db().log_operation("red", "Verificar nueva IP", f"{ip}:{port}", "OK", "; ".join(details))
         return OpResult(True, f"La impresora responde en {ip}:{port}.", "\n".join(details))
     return OpResult(False, f"No se confirma la impresora en {ip}:{port}.", "\n".join(details))
+
+
+def suggest_free_ip(ctx=None) -> str:
+    """Una IP que parece libre en la red de esta PC (busca de .240 hacia abajo y luego hacia arriba)."""
+    from .interfaces import default_gateway, network_summary
+    from .scanner import check_ip_availability
+    p = network_summary().primary
+    if not (p and p.ipv4 and p.netmask):
+        raise ValidationError("Esta PC no tiene red.")
+    base = p.ipv4.rsplit(".", 1)[0]
+    net = ipaddress.IPv4Network(f"{p.ipv4}/{p.netmask}", strict=False)
+    gw, _ = default_gateway()
+    cands = [f"{base}.{n}" for n in [*range(240, 199, -1), *range(241, 251), *range(199, 99, -1)]]
+    cands = [c for c in cands if c not in (p.ipv4, gw) and ipaddress.IPv4Address(c) in net]
+    if ctx:
+        ctx.progress(20, "Buscando una IP libre…")
+    busy = set(probes.ping_sweep(cands, 700, retries=1)) | set(probes.arp_table())
+    for c in [c for c in cands if c not in busy][:6]:
+        if ctx:
+            ctx.progress(70, f"Comprobando {c}…")
+        if check_ip_availability(c).verdict == "NO_CONFIRMADA":
+            return c
+    raise ValidationError("No encontré una IP libre. Escribe una a mano.")

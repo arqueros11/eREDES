@@ -230,7 +230,7 @@ def run_speedtest(ctx, seconds: float = 8.0) -> SpeedResult:
         res.duration_s = time.time() - t0
         return res
     ctx.check()
-    ctx.progress(6, "Midiendo latencia…")
+    ctx.progress(6, "Midiendo la respuesta…")
     try:
         res.ping_ms, res.jitter_ms, _ = measure_latency()
         ctx.emit({"phase": "Latencia", "ping": res.ping_ms, "jitter": res.jitter_ms})

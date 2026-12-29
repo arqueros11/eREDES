@@ -10,7 +10,8 @@ IS_MAC = sys.platform == "darwin"
 
 sys.path.insert(0, str(ROOT))  # para que collect_submodules encuentre el paquete app
 hidden = collect_submodules("app")
-assert any(m.startswith("app.ui.pages.") for m in hidden), "No se encontraron las páginas de la UI" + ["qtawesome", "reportlab.graphics.barcode.common"]
+assert any(m.startswith("app.ui.pages.") for m in hidden), "No se encontraron las páginas de la UI"
+hidden += ["qtawesome"]
 
 a = Analysis(
     [str(ROOT / "main.py")],
@@ -19,7 +20,7 @@ a = Analysis(
            # drivers incluidos: se copian a la carpeta DRIVERS del técnico al abrir (y llegan con cada actualización)
            (str(ROOT / "DRIVERS"), "app/resources/drivers_base")],
     hiddenimports=hidden,
-    excludes=["tkinter", "pytest", "requests", "charset_normalizer", "numpy",
+    excludes=["tkinter", "pytest", "reportlab", "PIL", "requests", "charset_normalizer", "numpy",
               # módulos de Qt que eREDES no usa (reduce ~30 MB)
               "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore", "PySide6.QtQuick",
               "PySide6.QtQuickWidgets", "PySide6.QtQml", "PySide6.QtMultimedia", "PySide6.QtDataVisualization",

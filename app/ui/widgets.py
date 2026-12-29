@@ -6,9 +6,9 @@ from typing import Callable
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFrame,
-                               QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
-                               QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFrame,
+                               QGraphicsOpacityEffect, QHBoxLayout, QHeaderView, QLabel,
+                               QPlainTextEdit, QPushButton, QSizePolicy,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from app.core.tasks import Task, run_task
@@ -27,7 +27,7 @@ def button(text: str, kind: str = "", icon_name: str | None = None, on_click: Ca
     if kind:
         b.setObjectName(kind)
     if icon_name:
-        color = "#FFFFFF" if kind == "Primary" else (theme.current().danger if kind == "Danger" else theme.current().text)
+        color = "#FFFFFF" if kind == "Primary" else (theme.current().danger if kind == "Danger" else theme.current().primary)
         b.setIcon(icons.icon(icon_name, color))
         b.setIconSize(QSize(18, 18))
     if on_click:
@@ -80,58 +80,36 @@ class Card(QFrame):
         return w
 
 
-class StatCard(QFrame):
-    clicked = Signal()
+class StatTile(QFrame):
+    """Dato grande con icono de color: valor, nombre y detalle."""
 
-    def __init__(self, icon_name: str, label: str, value: str = "—", hint: str = "", color: str | None = None):
+    def __init__(self, name: str, icon_name: str, color: str):
         super().__init__()
+        from .ios import ElideLabel, squircle
         self.setObjectName("Card")
-        self.setCursor(Qt.PointingHandCursor)
-        self.color = color or theme.current().primary
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 14)
-        lay.setSpacing(14)
-        self.bubble = QLabel()
-        self.bubble.setObjectName("IconBubble")
-        self.bubble.setFixedSize(52, 52)
-        self.bubble.setAlignment(Qt.AlignCenter)
-        self.icon_name = icon_name
-        self._paint_bubble()
-        lay.addWidget(self.bubble, 0, Qt.AlignTop)
-        col = QVBoxLayout()
-        col.setSpacing(1)
-        self.lbl = QLabel(label)
-        self.lbl.setObjectName("StatLabel")
-        self.val = QLabel(value)
-        self.val.setObjectName("StatValue")
-        self.hint = QLabel(hint)
-        self.hint.setObjectName("StatHint")
-        self.hint.setWordWrap(True)
-        for w in (self.lbl, self.hint):
-            w.setWordWrap(True)
-            w.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            w.setMinimumWidth(0)
-        col.addWidget(self.lbl)
-        col.addWidget(self.val)
-        col.addWidget(self.hint)
-        lay.addLayout(col, 1)
-        self.setMinimumHeight(96)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(16, 14, 14, 14)
+        v.setSpacing(4)
+        h = QHBoxLayout()
+        h.setSpacing(10)
+        ic = QLabel()
+        ic.setPixmap(squircle(icon_name, color, 30))
+        h.addWidget(ic)
+        h.addWidget(ElideLabel(name, "StatLabel"), 1)
+        v.addLayout(h)
+        self.v = ElideLabel("—", "StatValue")
+        v.addWidget(self.v)
+        self.h = ElideLabel("", "StatHint")
+        self.h.hide()
+        v.addWidget(self.h)
 
-    def _paint_bubble(self):
-        self.bubble.setStyleSheet(f"background:{hex_alpha(self.color, 38)}; border-radius:12px;")
-        self.bubble.setPixmap(icons.pixmap(self.icon_name, self.color, 28))
-
-    def set(self, value: str, hint: str | None = None, color: str | None = None):
-        self.val.setText(value)
+    def set(self, value: str, tone: str = "", hint: str | None = None):
+        from .ios import set_prop
+        self.v.setText(value)
+        set_prop(self.v, "tone", tone)
         if hint is not None:
-            self.hint.setText(hint)
-        if color and color != self.color:
-            self.color = color
-            self._paint_bubble()
-
-    def mousePressEvent(self, e):  # noqa: N802
-        self.clicked.emit()
-        super().mousePressEvent(e)
+            self.h.setText(hint)
+            self.h.setVisible(bool(hint))
 
 
 class Badge(QLabel):
@@ -388,24 +366,27 @@ class ProgressLine(QWidget):
 
 
 class TaskPanel(QFrame):
-    """Barra de progreso + mensaje + botón Cancelar para una tarea en segundo plano."""
+    """Progreso de una tarea en segundo plano: mensaje, barra y botón Cancelar."""
     finished = Signal()
 
     def __init__(self):
         super().__init__()
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(10)
-        self.spinner = Spinner(22)
+        from .ios import ElideLabel
+        self.setObjectName("Card")
+        v = QVBoxLayout(self)
+        v.setContentsMargins(16, 12, 12, 14)
+        v.setSpacing(10)
+        lay = QHBoxLayout()
+        lay.setSpacing(12)
+        self.spinner = Spinner(24)
         lay.addWidget(self.spinner)
-        self.bar = ProgressLine()
-        self.msg = QLabel("")
-        self.msg.setObjectName("Muted")
-        self.msg.setMinimumWidth(220)
-        self.cancel_btn = button("Cancelar", "Ghost", "mdi6.stop", self._cancel)
-        lay.addWidget(self.bar, 1)
-        lay.addWidget(self.msg)
+        self.msg = ElideLabel("")
+        lay.addWidget(self.msg, 1)
+        self.cancel_btn = button("Cancelar", "Danger", None, self._cancel)
         lay.addWidget(self.cancel_btn)
+        v.addLayout(lay)
+        self.bar = ProgressLine()
+        v.addWidget(self.bar)
         self.task: Task | None = None
         self.hide()
 
@@ -434,6 +415,7 @@ class TaskPanel(QFrame):
         self.task = run_task(fn, *args, on_result=on_result, on_error=on_error or _default_error,
                              on_progress=self._progress, on_partial=on_partial, on_finished=done,
                              on_cancelled=cancelled, **kwargs)
+        self.task.user_task = True      # una actualización automática no debe interrumpirla
         return self.task
 
     def _progress(self, pct: int, msg: str):
@@ -453,69 +435,58 @@ def _default_error(msg: str):
     notify("error", "Error en la operación", msg)
 
 
+def _details_box(details: str) -> QPlainTextEdit:
+    box = QPlainTextEdit(details)
+    box.setReadOnly(True)
+    box.setObjectName("Mono")
+    lines = min(9, details.count("\n") + 2 + len(details) // 60)
+    box.setFixedHeight(28 + lines * 19)
+    return box
+
+
 def confirm(parent, title: str, text: str, details: str = "", danger: bool = False,
-            ok_text: str = "Confirmar", require_check: str | None = None) -> bool:
-    d = QDialog(parent)
-    d.setWindowTitle(title)
-    d.setMinimumWidth(460)
-    lay = QVBoxLayout(d)
-    lay.setContentsMargins(22, 20, 22, 18)
-    lay.setSpacing(12)
-    head = QHBoxLayout()
-    ic = QLabel()
-    p = theme.current()
-    ic.setPixmap(icons.pixmap("mdi6.alert-circle" if danger else "mdi6.information-outline",
-                              p.danger if danger else p.primary, 28))
-    head.addWidget(ic, 0, Qt.AlignTop)
-    t = QLabel(f"<b style='font-size:15px'>{title}</b><br><span>{text}</span>")
+            ok_text: str = "Confirmar", require_check: str | None = None, cancel_text: str = "Cancelar") -> bool:
+    """Pregunta en una hoja de iOS. Devuelve True solo si se pulsa el botón principal."""
+    from .ios import Sheet, big_button
+    s = Sheet(parent, title, 440)
+    t = QLabel(text)
     t.setWordWrap(True)
-    head.addWidget(t, 1)
-    lay.addLayout(head)
+    s.add(t)
     if details:
-        box = QPlainTextEdit(details)
-        box.setReadOnly(True)
-        box.setMaximumHeight(150)
-        box.setObjectName("Mono")
-        lay.addWidget(box)
-    chk = None
+        s.add(_details_box(details))
+    ok = big_button(ok_text, "Danger" if danger else "Primary", None, s.accept)
     if require_check:
         chk = QCheckBox(require_check)
-        lay.addWidget(chk)
-    bb = QDialogButtonBox()
-    okb = button(ok_text, "Danger" if danger else "Primary")
-    cb = button("Cancelar", "Ghost")
-    bb.addButton(cb, QDialogButtonBox.RejectRole)
-    bb.addButton(okb, QDialogButtonBox.AcceptRole)
-    bb.accepted.connect(d.accept)
-    bb.rejected.connect(d.reject)
-    if chk:
-        okb.setEnabled(False)
-        chk.toggled.connect(okb.setEnabled)
-    lay.addWidget(bb)
-    return d.exec() == QDialog.Accepted
+        s.add(chk)
+        ok.setEnabled(False)
+        chk.toggled.connect(ok.setEnabled)
+    s.add_button(ok)
+    s.add_button(big_button(cancel_text, "", None, s.reject))
+    return s.exec() == 1
 
 
 def info_dialog(parent, title: str, text: str, details: str = "", kind: str = "info") -> None:
-    d = QDialog(parent)
-    d.setWindowTitle(title)
-    d.setMinimumWidth(480)
-    lay = QVBoxLayout(d)
-    lay.setContentsMargins(22, 20, 22, 18)
-    b = Banner(text, kind)
-    lay.addWidget(QLabel(f"<b style='font-size:15px'>{title}</b>"))
-    lay.addWidget(b)
+    from .ios import Notice, Sheet, big_button
+    s = Sheet(parent, "", 480)
+    s.add(Notice(title, text, {"ok": "ok", "error": "bad", "warning": "warn"}.get(kind, "info")))
     if details:
-        box = QPlainTextEdit(details)
-        box.setReadOnly(True)
-        box.setObjectName("Mono")
-        box.setMinimumHeight(120)
-        lay.addWidget(box)
-    bb = QDialogButtonBox()
-    okb = button("Cerrar", "Primary")
-    bb.addButton(okb, QDialogButtonBox.AcceptRole)
-    bb.accepted.connect(d.accept)
-    lay.addWidget(bb)
-    d.exec()
+        s.add(_details_box(details))
+    s.add_button(big_button("Entendido", "Primary", None, s.accept))
+    s.exec()
+
+
+def sheet_table(parent, title: str, rows: list[tuple], footer: str = "", text: str = "") -> None:
+    """Hoja con una lista de datos: rows = [(título, detalle, valor, tono)]."""
+    from .ios import Group, Row, Sheet, big_button, label
+    s = Sheet(parent, title, 560)
+    if text:
+        s.add(label(text, "PageHint"))
+    g = Group(footer=footer)
+    for t, sub, val, tone in rows:
+        g.add(Row(t, sub, value=val, tone=tone, wrap=True))
+    s.add(g)
+    s.add_button(big_button("Listo", "Primary", None, s.accept))
+    s.exec()
 
 
 class Sparkline(QWidget):
@@ -574,7 +545,7 @@ class Sparkline(QWidget):
         p.drawPath(path)
         p.setPen(QColor(pal.muted))
         f = p.font()
-        f.setPointSize(9)
+        f.setPixelSize(14)
         p.setFont(f)
         p.drawText(QRectF(0, 0, w - 4, 14), Qt.AlignRight, f"máx {mx:.0f}{self.suffix}")
         p.end()
@@ -623,119 +594,43 @@ class Gauge(QWidget):
         top = r.top()
         p.drawText(QRectF(r.left(), top + side * 0.30, side, side * 0.26), Qt.AlignCenter, txt)
         # unidad (debajo del valor)
-        f.setPixelSize(max(11, int(side * 0.085)))
+        f.setPixelSize(max(15, int(side * 0.085)))
         f.setBold(False)
         p.setFont(f)
         p.setPen(QColor(pal.muted))
-        p.drawText(QRectF(r.left(), top + side * 0.56, side, side * 0.12), Qt.AlignCenter, self.unit)
+        p.drawText(QRectF(r.left(), top + side * 0.56, side, 24), Qt.AlignCenter, self.unit)
         # etiqueta (en la abertura inferior del arco)
         f.setBold(True)
         p.setFont(f)
-        p.drawText(QRectF(r.left(), top + side * 0.82, side, side * 0.14), Qt.AlignCenter, self.label.upper())
+        p.drawText(QRectF(r.left(), top + side * 0.80, side, 26), Qt.AlignCenter, self.label)
         p.end()
 
 
-class ResponsiveGrid(QWidget):
-    """Reorganiza tarjetas en columnas según el ancho disponible."""
-
-    def __init__(self, min_col_width: int = 260, spacing: int = 14):
-        super().__init__()
-        self.min_col = min_col_width
-        self.grid = QGridLayout(self)
-        self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setSpacing(spacing)
-        self.items: list[QWidget] = []
-        self._cols = 0
-
-    def add(self, w: QWidget):
-        self.items.append(w)
-        self._relayout(force=True)
-
-    def _relayout(self, force: bool = False):
-        cols = max(1, min(len(self.items) or 1, self.width() // self.min_col if self.width() > 0 else 4))
-        if cols == self._cols and not force:
-            return
-        self._cols = cols
-        for w in self.items:
-            self.grid.removeWidget(w)
-        for i, w in enumerate(self.items):
-            self.grid.addWidget(w, i // cols, i % cols)
-        for c in range(8):
-            self.grid.setColumnStretch(c, 1 if c < cols else 0)
-
-    def resizeEvent(self, e):  # noqa: N802
-        super().resizeEvent(e)
-        self._relayout()
-
-
-class KeyValue(QWidget):
-    def __init__(self, columns: int = 1):
-        super().__init__()
-        self.grid = QGridLayout(self)
-        self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setHorizontalSpacing(16)
-        self.grid.setVerticalSpacing(7)
-        self.columns = columns
-        self.labels: dict[str, QLabel] = {}
-
-    def set_items(self, items: dict):
-        while self.grid.count():
-            w = self.grid.takeAt(0).widget()
-            if w:
-                w.deleteLater()
-        self.labels.clear()
-        for i, (k, v) in enumerate(items.items()):
-            r, c = divmod(i, self.columns)
-            kl = QLabel(k)
-            kl.setObjectName("Muted")
-            vl = QLabel("" if v is None else str(v))
-            vl.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            vl.setWordWrap(True)
-            self.grid.addWidget(kl, r, c * 2)
-            self.grid.addWidget(vl, r, c * 2 + 1)
-            self.labels[k] = vl
-        for c in range(self.columns):
-            self.grid.setColumnStretch(c * 2 + 1, 1)
-
-
-def scroll_page(content: QWidget) -> QScrollArea:
-    sa = QScrollArea()
-    sa.setWidgetResizable(True)
-    sa.setFrameShape(QFrame.NoFrame)
-    sa.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-    content.setObjectName("ScrollContent")
-    sa.setWidget(content)
-    return sa
-
-
 class Toast(QFrame):
-    COLORS = {"ok": "success", "error": "danger", "warning": "warning", "info": "info"}
-    ICONS = {"ok": "mdi6.check-circle", "error": "mdi6.close-circle", "warning": "mdi6.alert-circle",
-             "info": "mdi6.information-outline"}
+    """Aviso breve arriba al centro, como las notificaciones del iPhone."""
+    TONES = {"ok": ("mdi6.check-bold", "green"), "error": ("mdi6.close-thick", "red"),
+             "warning": ("mdi6.alert", "orange"), "info": ("mdi6.information-variant", "blue")}
 
     def __init__(self, parent, kind: str, title: str, message: str, timeout_ms: int = 5000):
         super().__init__(parent)
+        from .ios import icon_button, label, squircle
         self.setObjectName("Toast")
-        color = getattr(theme.current(), self.COLORS.get(kind, "info"))
-        self.setStyleSheet(f"#Toast {{ border-left: 4px solid {color}; }}")
+        self.setAccessibleName(f"{title}. {message}")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(14, 12, 10, 12)
-        lay.setSpacing(10)
+        lay.setSpacing(12)
         ic = QLabel()
-        ic.setPixmap(icons.pixmap(self.ICONS.get(kind, "mdi6.information-outline"), color, 22))
+        ic.setPixmap(squircle(*self.TONES.get(kind, self.TONES["info"]), 36))
         lay.addWidget(ic, 0, Qt.AlignTop)
-        txt = QLabel(f"<b>{title}</b>" + (f"<br><span style='color:{theme.current().muted}'>{message}</span>"
-                                          if message else ""))
-        txt.setWordWrap(True)
-        txt.setFixedWidth(300)
-        lay.addWidget(txt, 1)
-        close = QPushButton()
-        close.setObjectName("Ghost")
-        close.setIcon(icons.icon("mdi6.close", theme.current().muted))
-        close.setFixedSize(26, 26)
-        close.clicked.connect(self.dismiss)
-        lay.addWidget(close, 0, Qt.AlignTop)
-        self.adjustSize()
+        col = QVBoxLayout()
+        col.setSpacing(1)
+        self.t = label(title, "RowTitle")
+        self.m = label(message, "RowSub")
+        self.m.setVisible(bool(message))
+        col.addWidget(self.t)
+        col.addWidget(self.m)
+        lay.addLayout(col, 1)
+        lay.addWidget(icon_button("mdi6.close", "Cerrar aviso", self.dismiss, "Ghost", 32, "#8E8E93"), 0, Qt.AlignTop)
         self.effect = QGraphicsOpacityEffect(self)
         self.setGraphicsEffect(self.effect)
         self.anim = QPropertyAnimation(self.effect, b"opacity", self)
@@ -744,7 +639,17 @@ class Toast(QFrame):
         self.anim.setEndValue(1.0)
         self.anim.setEasingCurve(QEasingCurve.OutCubic)
         self.anim.start()
-        QTimer.singleShot(timeout_ms if kind != "error" else timeout_ms * 2, self.dismiss)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.dismiss)
+        self._timer.start(timeout_ms if kind != "error" else timeout_ms * 2)
+
+    def fit(self, win_w: int) -> None:
+        w = min(440, win_w - 24)
+        self.setFixedWidth(w)
+        lay = self.layout()
+        lay.activate()
+        self.setFixedHeight(max(60, lay.totalHeightForWidth(w)))
 
     def dismiss(self):
         if not self.isVisible():
@@ -762,87 +667,58 @@ class Toast(QFrame):
             QTimer.singleShot(0, self.parent().relayout_toasts)
 
 
-class UpdateDialog(QDialog):
-    """Descarga e instala una actualización con progreso animado y opción de cancelar."""
+def run_update(parent, info) -> bool:
+    """Descarga e instala una actualización en una hoja con progreso. True = hay que cerrar la app."""
+    from app.core import updater
+    from app.core.paths import version_label
 
-    def __init__(self, parent, info):
-        super().__init__(parent)
-        self.info = info
-        self.ok = False
-        self.setWindowTitle("Actualizando eREDES")
-        self.setMinimumWidth(460)
-        self.setModal(True)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 22, 24, 20)
-        lay.setSpacing(14)
-        from app.core.paths import version_label
-        lay.addWidget(QLabel(f"<b style='font-size:18px'>Actualizando a {version_label(info.latest)}</b>"))
-        self.panel = TaskPanel()
-        lay.addWidget(self.panel)
-        self.panel.finished.connect(self._finished)
-        from app.core import updater
+    from .ios import Sheet, label
+    ok: list[bool] = []
 
-        def work(ctx):
-            z = updater.download(info, ctx.progress, lambda: ctx.cancelled)
-            ctx.progress(100, "Instalando…")
-            updater.install(z)
-            return True
+    class _S(Sheet):
+        def busy(self):
+            return panel.busy
+    s = _S(parent, f"Actualizando a {version_label(info.latest)}", 460, closable=False)
+    s.add(label("eREDES se cerrará y se volverá a abrir solo. Tus drivers y datos no se tocan.", "PageHint"))
+    panel = TaskPanel()
+    s.add(panel)
 
-        def done(_r):
-            self.ok = True
+    def work(ctx):
+        z = updater.download(info, ctx.progress, lambda: ctx.cancelled)
+        ctx.progress(100, "Instalando…")
+        updater.install(z)
+        return True
 
-        def err(m):
-            from .bus import notify
-            notify("error", "No se pudo actualizar", m)
-        self.panel.run(work, on_result=done, on_error=err)
+    def err(m):
+        from .bus import notify
+        notify("error", "No se pudo actualizar", m)
+    panel.finished.connect(lambda: s.done(1 if ok else 0))
+    panel.run(work, on_result=lambda _r: ok.append(True), on_error=err)
+    s.exec()
+    return bool(ok)
 
-    def _finished(self):
-        if self.ok:
-            self.accept()
+
+def countdown(parent, title: str, text: str, seconds: int = 10, ok_text: str = "Aceptar",
+              cancel_text: str = "Más tarde") -> bool:
+    """Hoja que se acepta sola al terminar la cuenta atrás."""
+    from .ios import Sheet, big_button, label
+    s = Sheet(parent, title, 440, closable=False)
+    s.add(label(text))
+    cnt = label("", "Muted")
+    s.add(cnt)
+    s.add_button(big_button(ok_text, "Primary", "mdi6.download", s.accept))
+    s.add_button(big_button(cancel_text, "", None, lambda: s.done(0)))
+    left = [seconds + 1]
+    t = QTimer(s)
+
+    def tick():
+        left[0] -= 1
+        if left[0] <= 0:
+            t.stop()
+            s.accept()
         else:
-            self.reject()
-
-
-class CountdownDialog(QDialog):
-    """Diálogo que se acepta solo al terminar la cuenta atrás (o con el botón principal)."""
-
-    def __init__(self, parent, title: str, text: str, seconds: int = 10, ok_text: str = "Aceptar",
-                 cancel_text: str = "Cancelar"):
-        super().__init__(parent)
-        self.setWindowTitle(title)
-        self.setMinimumWidth(440)
-        self.left = seconds
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 22, 24, 20)
-        lay.setSpacing(14)
-        head = QHBoxLayout()
-        ic = QLabel()
-        ic.setPixmap(icons.pixmap("mdi6.download", theme.current().primary, 30))
-        head.addWidget(ic)
-        head.addWidget(QLabel(f"<b style='font-size:18px'>{title}</b>"), 1)
-        lay.addLayout(head)
-        self.msg = QLabel(text)
-        self.msg.setWordWrap(True)
-        lay.addWidget(self.msg)
-        self.count = QLabel("")
-        self.count.setObjectName("Muted")
-        lay.addWidget(self.count)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        row.addWidget(button(cancel_text, "Ghost", None, self.reject))
-        self.ok_btn = button(ok_text, "Primary", "mdi6.download", self.accept)
-        row.addWidget(self.ok_btn)
-        lay.addLayout(row)
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self._tick)
-        self.timer.start(1000)
-        self._tick(first=True)
-
-    def _tick(self, first: bool = False):
-        if not first:
-            self.left -= 1
-        if self.left <= 0:
-            self.timer.stop()
-            self.accept()
-            return
-        self.count.setText(f"Empieza en {self.left} s…")
+            cnt.setText(f"Empieza en {left[0]} s…")
+    t.timeout.connect(tick)
+    t.start(1000)
+    tick()
+    return s.exec() == 1

@@ -77,12 +77,6 @@ def logs_dir() -> Path:
     return d
 
 
-def reports_dir() -> Path:
-    d = home_dir() / "reports"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-
 def backups_dir() -> Path:
     d = data_dir() / "backups"
     d.mkdir(parents=True, exist_ok=True)
@@ -104,5 +98,5 @@ def ensure_layout() -> None:
     drv = drivers_dir()
     for m in DEFAULT_MANUFACTURERS:
         (drv / m).mkdir(exist_ok=True)
-    for f in (data_dir, logs_dir, reports_dir, backups_dir):
+    for f in (data_dir, logs_dir, backups_dir):
         f()
