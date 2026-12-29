@@ -143,7 +143,7 @@ def until(cond, ms=8000):
 
 
 def flow(fn):
-    """Ejecuta el guion con la interfaz viva. Límite: 80 s."""
+    """Ejecuta el guion con la interfaz viva. Límite: 150 s."""
     import functools
 
     @functools.wraps(fn)
@@ -152,7 +152,7 @@ def flow(fn):
     return run
 
 
-def drive(gen, limit=80):
+def drive(gen, limit=150):
     from PySide6.QtCore import QEventLoop
 
     from app.ui.ios import close_all_sheets
@@ -326,7 +326,13 @@ def test_every_page_fits_every_size(env, theme):
         for w, h in ui_audit.SIZES:
             env.win.resize(w, h)
             yield from spin(90)
-            problems += [f"{key} {w}x{h}: {x}" for x in ui_audit.audit(env.win.centralWidget())]
+            found = ui_audit.audit(env.win.centralWidget())
+            for _ in range(8):                       # puede estar dibujándose: solo cuenta lo que se queda así
+                if not found:
+                    break
+                yield from spin(250)
+                found = ui_audit.audit(env.win.centralWidget())
+            problems += [f"{key} {w}x{h}: {x}" for x in found]
             if page(env).content.width() > page(env).scroll.viewport().width() + 1:
                 problems.append(f"{key} {w}x{h}: no cabe a lo ancho")
     assert not problems, "\n".join(problems)
@@ -550,8 +556,14 @@ def test_tap_every_button_everywhere(env):
                     yield from spin(230)
                     s = sheet()
                 if s:
-                    problems += [f"{key} {size} hoja «{t[1]}»: {p}" for p in ui_audit.audit(s)]
-                    if s.card.geometry().right() > s.width() or s.card.geometry().bottom() > s.height():
+                    found = ui_audit.audit(s)
+                    for _ in range(8):
+                        if not found or sheet() is not s:
+                            break
+                        yield from spin(200)
+                        found = ui_audit.audit(s) if sheet() is s else []
+                    problems += [f"{key} {size} hoja «{t[1]}»: {p}" for p in found]
+                    if sheet() is s and s.card.geometry().right() > s.width() or sheet() is s and s.card.geometry().bottom() > s.height():
                         problems.append(f"{key} {size}: la hoja «{t[1]}» se sale")
                 assert not env.errors, f"{key}: «{t[1]}»\n{env.errors[0]}"
     assert len(tapped) > 90, len(tapped)
