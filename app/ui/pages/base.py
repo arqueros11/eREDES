@@ -18,6 +18,7 @@ class BasePage(QWidget):
     icon = "mdi6.printer"
     color = "blue"
     max_width = 900
+    fill = 0.68                 # en pantallas grandes, parte del ancho que ocupa el contenido
 
     def __init__(self, hero: bool = True):
         super().__init__()
@@ -49,6 +50,10 @@ class BasePage(QWidget):
         if hero:
             self.hero = Hero(self.icon, self.color, self.title, self.hint)
             self.root.addWidget(self.hero)
+
+    def resizeEvent(self, e):  # noqa: N802
+        super().resizeEvent(e)
+        self.column.setMaximumWidth(max(self.max_width, int(self.width() * self.fill)))
 
     def add(self, w, stretch: int = 0):
         if isinstance(w, QWidget):

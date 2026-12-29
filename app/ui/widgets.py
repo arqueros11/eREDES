@@ -397,6 +397,7 @@ class TaskPanel(QFrame):
     def run(self, fn, *args, on_result=None, on_error=None, on_partial=None, cancellable=True, **kwargs) -> Task | None:
         if self.task is not None:
             return None
+        self.calm()
         self.bar.reset()
         self.msg.setText("Procesando…")
         self.cancel_btn.setVisible(cancellable)
@@ -417,6 +418,14 @@ class TaskPanel(QFrame):
                              on_cancelled=cancelled, **kwargs)
         self.task.user_task = True      # una actualización automática no debe interrumpirla
         return self.task
+
+    @staticmethod
+    def calm() -> None:
+        """Suelta el foco del botón pulsado: si se apaga con el foco, Qt lo pasa a la fila siguiente y la marca."""
+        from PySide6.QtWidgets import QApplication
+        w = QApplication.focusWidget()
+        if isinstance(w, QPushButton):
+            w.clearFocus()
 
     def _progress(self, pct: int, msg: str):
         self.bar.setValue(pct)

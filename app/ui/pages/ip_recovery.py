@@ -128,6 +128,7 @@ class IpRecoveryPage(BasePage):
             b.setEnabled(True)
 
     def _run(self, *a, **k):
+        self.task.calm()
         for b in (self.b_find, self.b_lost):
             b.setEnabled(False)
         if self.task.run(*a, **k) is None:

@@ -113,6 +113,7 @@ class DiagnosticsPage(BasePage):
         ip, port, name = self.cur
         for w in (self.fixes, self.checks, self.btns):
             w.hide()
+        self.task.calm()
         self.go.setEnabled(False)
         self.result.set(f"Revisando {name or ip}…", "Tarda unos segundos.", "info")
         self.result.show()

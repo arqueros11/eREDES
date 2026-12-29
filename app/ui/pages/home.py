@@ -46,6 +46,7 @@ def _net(_ctx):
 class HomePage(BasePage):
     key = "printers"
     max_width = 1120
+    fill = 0.8
 
     def __init__(self):
         from ..ios import Hero

@@ -116,6 +116,7 @@ class ScannerPage(BasePage):
             notify("error", "Revisa el rango", str(e))
             return
         from app.network.scanner import scan
+        self.task.calm()
         self.scan_btn.setEnabled(False)
         self.note.hide()
         self.task.run(scan, targets, list(config.get("scan_ports")), True, on_result=self._done)

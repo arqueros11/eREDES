@@ -70,6 +70,7 @@ class SpeedTestPage(BasePage):
         self._history()
 
     def _enable(self, on: bool):
+        self.task.calm()
         self.start.setEnabled(on)
         self.net.setEnabled(on)
 
